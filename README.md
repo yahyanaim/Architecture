@@ -197,7 +197,7 @@ Human code review eventually misses a dropped `org_id` filter or an accidental i
 This repository includes a dedicated specification-driven prompt system so AI coding agents build **on top of** the Clean Architecture foundation instead of generating messy code:
 
 1. Copy [`CLAUDE_SAAS_MASTER_PROMPT.md`](./CLAUDE_SAAS_MASTER_PROMPT.md) to `CLAUDE.md` (or read [`SAAS_KICKOFF.md`](./SAAS_KICKOFF.md) & [`SAAS_SCENARIO.md`](./SAAS_SCENARIO.md)).
-2. Start **Claude Code** — the agent inspects existing modules & test engines first (`STEP 0`), interviews you on your SaaS idea & primary objective (`GATE 0`), produces a **12-Capability Subsystem Activation Matrix (`Active` vs. `Dormant Base`)**, Six-Nines reliability targets, and **OWASP ASVS v5.0** security decisions (`GATE 1`), and waits for your approval before coding vertical slices.
+2. Start **Claude Code** — the agent inspects existing modules & test engines first (`STEP 0`), interviews you on your SaaS idea & primary objective (`GATE 0`), produces a **14-Capability Subsystem Activation Matrix (`Active` vs. `Dormant Base`)**, System Design Resilience & Six-Nines reliability targets, and **OWASP ASVS v5.0** security decisions (`GATE 1`), and waits for your approval before coding vertical slices.
 
 ---
 
@@ -232,7 +232,7 @@ Includes a built-in container `HEALTHCHECK` probing `GET /api/v1/health/live` (p
 | **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Deep-dive layer blueprint, request lifecycle, resilience primitives, and microservice extraction guide |
 | **[`DISASTER_RECOVERY.md`](./DISASTER_RECOVERY.md)** | RPO/RTO targets, automated SQLite/PostgreSQL backup & restore drills, and failover runbook |
 | **[`AUDIT.md`](./AUDIT.md)** | Security & architectural audit remediation ledger (`C1–C6`, `H1–H8`, `M1–M6`) |
-| **[`CLAUDE_SAAS_MASTER_PROMPT.md`](./CLAUDE_SAAS_MASTER_PROMPT.md)** | 4-Gate Master Prompt (v4.1 — Clean Architecture + Liquid Glass + Six-Nines + OWASP ASVS v5.0) for Claude Code |
+| **[`CLAUDE_SAAS_MASTER_PROMPT.md`](./CLAUDE_SAAS_MASTER_PROMPT.md)** | 4-Gate Master Prompt (v4.2 — Clean Architecture + System Design Resilience + Liquid Glass + Six-Nines + OWASP ASVS v5.0) for Claude Code |
 | **[`SAAS_KICKOFF.md`](./SAAS_KICKOFF.md)** & **[`SAAS_SCENARIO.md`](./SAAS_SCENARIO.md)** | End-to-end walkthrough of building a vertical SaaS product on this starter |
 | **[`BILLING.md`](./BILLING.md)** & **[`JOBS_MESSAGING.md`](./JOBS_MESSAGING.md)** | Stripe webhook state machine, dunning lifecycle, and Outbox/Queue patterns |
 
