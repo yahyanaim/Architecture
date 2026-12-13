@@ -42,6 +42,7 @@ function getRedisLimiter(): ((req: Request, res: Response, next: NextFunction) =
       keyGenerator: (req: Request) => getNormalizedEmail(req) || 'unknown',
       skip: (req: Request) => !getNormalizedEmail(req),
       handler: (_req: Request, res: Response) => {
+        res.setHeader('Retry-After', String(Math.ceil(WINDOW_MS / 1000)));
         res.status(429).json({ message: 'Too many login attempts for this account, please try again later' });
       },
       store: new RedisStore({
@@ -70,6 +71,9 @@ export function loginAccountLimiter(req: Request, res: Response, next: NextFunct
   const cutoff = Date.now() - WINDOW_MS;
   const recent = (hits.get(email) ?? []).filter((t) => t > cutoff);
   if (recent.length >= MAX_ATTEMPTS) {
+    const oldest = recent[0] ?? Date.now();
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + WINDOW_MS - Date.now()) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
     res.status(429).json({ message: 'Too many login attempts for this account, please try again later' });
     return;
   }

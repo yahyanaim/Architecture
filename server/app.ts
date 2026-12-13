@@ -8,12 +8,14 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { errorHandler } from './api/middleware/errorHandler';
 import { requestId } from './api/middleware/requestId';
-import { metricsMiddleware, getMetricsSnapshot, logger } from './infrastructure/observability';
+import { metricsMiddleware, getMetricsSnapshot, formatPrometheusMetrics, logger } from './infrastructure/observability';
 import { authenticate } from './api/middleware/authenticate';
 import { createRequireActiveUser } from './api/middleware/requireActiveUser';
 import { authorizeAdmin } from './api/middleware/authorize';
-import { userRepository } from './infrastructure/repositories/SharedUserRepository';
-import { CORS_ORIGINS, TRUST_PROXY, IS_PROD, IS_VERCEL, DATA_DIR, DATABASE_URL, LEGACY_API_SUNSET, REDIS_URL, PROXY_HEADERS_SEEN } from './config/index';
+import { userRepository, jobQueue, cache } from './infrastructure/repositories/SharedUserRepository';
+import { getPgPoolStats } from './infrastructure/pg';
+import { getCircuitBreakerSnapshots } from './infrastructure/resilience/CircuitBreaker';
+import { CORS_ORIGINS, TRUST_PROXY, IS_PROD, IS_VERCEL, DATA_DIR, DATABASE_URL, LEGACY_API_SUNSET, REDIS_URL, PROXY_HEADERS_SEEN, JSON_BODY_LIMIT } from './config/index';
 
 import { swaggerSpec } from './config/swagger';
 import swaggerUi from 'swagger-ui-express';
@@ -26,6 +28,7 @@ import { billingRoutes, billingWebhook } from './api/routes/billingRoutes';
 import workspaceRoutes from './api/routes/workspaceRoutes';
 import { apiKeyRoutes } from './api/routes/apiKeyRoutes';
 import { auditLogRoutes } from './api/routes/auditLogRoutes';
+import { adminJobRoutes } from './api/routes/adminJobRoutes';
 import { webhookRoutes } from './api/routes/webhookRoutes';
 import { meRoutes } from './api/routes/meRoutes';
 import { idempotency } from './api/middleware/idempotency';
@@ -85,7 +88,12 @@ const apiLimiter = rateLimit({
   message: 'Too many requests from this IP, please try again after 15 minutes',
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
   validate: { xForwardedForHeader: false },
+  handler: (_req, res) => {
+    res.setHeader('Retry-After', String(15 * 60));
+    res.status(429).json({ message: 'Too many requests from this IP, please try again after 15 minutes' });
+  },
   store: redisClient
     ? new RedisStore({
         sendCommand: (...args: string[]) => redisClient.call(args[0] || '', ...args.slice(1)) as any,
@@ -105,7 +113,7 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
-app.use(express.json());
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 app.use(cookieParser());
 app.use(csrfProtection);
 app.use(requestId);
@@ -158,7 +166,13 @@ v1Router.use('/billing', billingRoutes);
 v1Router.use('/workspaces', workspaceRoutes);
 v1Router.use('/api-keys', apiKeyRoutes);
 v1Router.use('/admin/audit-logs', auditLogRoutes);
+v1Router.use('/admin/jobs', adminJobRoutes);
 v1Router.use('/webhooks', webhookRoutes);
+
+let draining = false;
+export function setDraining(value: boolean): void {
+  draining = value;
+}
 
 // Cloud Health Probes (Kubernetes / ECS / Cloud Run)
 const liveHealthHandler = (_req: express.Request, res: express.Response) => {
@@ -170,6 +184,13 @@ const liveHealthHandler = (_req: express.Request, res: express.Response) => {
 };
 
 const readyHealthHandler = async (_req: express.Request, res: express.Response) => {
+  if (draining) {
+    res.status(503).json({
+      status: 'draining',
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
   try {
     const start = Date.now();
     if (DATABASE_URL) {
@@ -184,12 +205,20 @@ const readyHealthHandler = async (_req: express.Request, res: express.Response) 
     const dbLatencyMs = Date.now() - start;
 
     const memory = process.memoryUsage();
+    let queueStats: Awaited<ReturnType<typeof jobQueue.getStats>> | undefined;
+    try {
+      queueStats = await jobQueue.getStats();
+    } catch {
+      queueStats = undefined;
+    }
     res.status(200).json({
       status: 'ready',
       uptime: process.uptime(),
       checks: {
         database: 'healthy',
         dbLatencyMs,
+        ...(DATABASE_URL ? { pgPool: getPgPoolStats() } : {}),
+        ...(queueStats ? { queue: queueStats } : {}),
         memory: {
           heapUsedMb: Math.round(memory.heapUsed / 1024 / 1024),
           rssMb: Math.round(memory.rss / 1024 / 1024),
@@ -215,13 +244,35 @@ v1Router.get('/health/live', liveHealthHandler);
 v1Router.get('/health/ready', readyHealthHandler);
 v1Router.get('/health', okHealthHandler);
 
-// Ops metrics (per-process counters). Admin-only: route shapes + traffic
-// volumes are internal. Multi-instance prod should scrape a shared backend
-// (Prometheus/StatsD) instead — see `observability.ts`.
+// Ops metrics (route counts/errors/p50/p95/p99 + saturation: pgPool, queue, circuits, cache).
+// Supports both JSON (default) and Prometheus exposition (`?format=prometheus` or `Accept: text/plain`).
 const requireActiveUserOps = createRequireActiveUser(userRepository);
-v1Router.get('/metrics', authenticate, requireActiveUserOps, authorizeAdmin, async (_req, res) => {
+v1Router.get('/metrics', authenticate, requireActiveUserOps, authorizeAdmin, async (req, res) => {
   const metrics = await getMetricsSnapshot();
-  res.json({ metrics, at: new Date().toISOString() });
+  const queueStats = await Promise.resolve(jobQueue.getStats()).catch(() => undefined);
+  const pgPool = getPgPoolStats();
+  const cacheStats = cache.getStats();
+  const circuitBreakers = getCircuitBreakerSnapshots();
+
+  const wantsProm =
+    req.query.format === 'prometheus' ||
+    (typeof req.headers.accept === 'string' && req.headers.accept.includes('text/plain'));
+  if (wantsProm) {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(formatPrometheusMetrics(metrics, { pgPool, queue: queueStats, cache: cacheStats }));
+    return;
+  }
+
+  res.json({
+    metrics,
+    saturation: {
+      pgPool,
+      queue: queueStats,
+      cache: cacheStats,
+      circuitBreakers,
+    },
+    at: new Date().toISOString(),
+  });
 });
 
 // Primary mount: /api/v1

@@ -1,6 +1,16 @@
 import 'dotenv/config';
-import { app } from "./server/app";
-import { PORT, IS_PROD, DATABASE_URL, REDIS_URL, LEGACY_API_SUNSET } from "./server/config/index";
+import { app, setDraining } from "./server/app";
+import {
+  PORT,
+  IS_PROD,
+  DATABASE_URL,
+  REDIS_URL,
+  LEGACY_API_SUNSET,
+  HTTP_KEEP_ALIVE_TIMEOUT_MS,
+  HTTP_HEADERS_TIMEOUT_MS,
+  HTTP_REQUEST_TIMEOUT_MS,
+  SHUTDOWN_TIMEOUT_MS,
+} from "./server/config/index";
 import { migrate } from "./server/infrastructure/db/migrate";
 import { migratePg } from "./server/infrastructure/db/migratePg";
 import { closePgPool } from "./server/infrastructure/pg";
@@ -55,18 +65,23 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, "0.0.0.0", () => logger.info(`up`, { port: PORT }));
+  // Reverse-proxy timeout hardening (System Design §1.5): keepAliveTimeout > LB idle timeout (60s)
+  server.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  server.headersTimeout = Math.max(HTTP_HEADERS_TIMEOUT_MS, HTTP_KEEP_ALIVE_TIMEOUT_MS + 1000);
+  server.requestTimeout = HTTP_REQUEST_TIMEOUT_MS;
 
-  // Graceful shutdown: stop timers so in-flight jobs finish draining.
+  // Graceful shutdown: mark readiness 503 immediately and drain in-flight requests/jobs.
   let isShuttingDown = false;
   const shutdown = async (signal: string) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    setDraining(true);
     logger.info(`[shutdown] ${signal} received, starting graceful teardown`);
 
     const forceExitTimer = setTimeout(() => {
       logger.error('[shutdown] graceful teardown timed out, forcing exit');
       process.exit(1);
-    }, 5000);
+    }, SHUTDOWN_TIMEOUT_MS);
     forceExitTimer.unref();
 
     try {

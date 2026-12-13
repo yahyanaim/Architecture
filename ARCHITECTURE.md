@@ -4,7 +4,7 @@
 **Tech Stack:** React 19 (Liquid Glass UI), Express 4, TypeScript (Strict), Vite, Tailwind CSS v4, Shadcn UI, TanStack Query, Zod, SQLite (better-sqlite3) / PostgreSQL (`pg`), Redis (`ioredis`), Vitest, Archify 3.3
 **Architecture Pattern:** Clean Architecture + Hexagonal (Ports and Adapters), shared-schema multi-tenancy with multi-workspace memberships
 
-> Last verified: **47 test suites / 283 tests passing** (`1` skipped, including `security-audit-regression.test.ts` & `tenancy-guard.test.ts`), `npm run lint` clean, `npm run build` clean. If code and this doc disagree, the code wins — then fix the doc.
+> Last verified: **50 test suites / 310 tests passing** (`1` skipped, including `architecture-guard.test.ts`, `tenancy-guard.test.ts`, `security-audit-regression.test.ts`, `seo.test.ts`, `openapi-drift.test.ts`, and `system-design-resilience.test.ts`), `npm run lint` clean, `npm run doctor` clean, `npm run build` clean, and live `db:backup` / `db:restore-drill` verified. If code and this doc disagree, the code wins — then fix the doc.
 
 ---
 
@@ -40,31 +40,39 @@ project-root/
 │   │   │                            # authorizeAdmin, requirePlan, requireVerified,
 │   │   │                            # csrf, idempotency, loginAccountLimiter, errorHandler, requestId
 │   │   └── routes/                  # authRoutes, userRoutes, profileRoutes, billingRoutes,
-│   │                                # workspaceRoutes, apiKeyRoutes, webhookRoutes, passkeyRoutes, auditRoutes
+│   │                                # workspaceRoutes, apiKeyRoutes, webhookRoutes, passkeyRoutes,
+│   │                                # auditRoutes, adminJobRoutes (tenant-scoped DLQ inspection & replay)
 │   ├── domain/
-│   │   ├── entities/                # User, Organization, Subscription (rules, no I/O)
-│   │   ├── interfaces/              # PORTS: IUserRepository, ITenant (orgs/subs/tokens), IPasswordHasher,
+│   │   ├── entities/                # User, Organization, Subscription, OutboxEvent (rules, no I/O)
+│   │   ├── interfaces/              # PORTS: IUnitOfWork, ICache, IJobQueue, IOutboxRepository,
+│   │   │                            # IIdempotencyStore, IUserRepository, ITenant, IPasswordHasher,
 │   │   │                            # ITokenService, IWebhookRepository, IApiKeyRepository, IPasskeyRepository
 │   │   ├── exceptions/              # AppError, BusinessException, ValidationException, NotFoundException
 │   │   └── services/                # AuthService, UserService, ProfileService, BillingService,
 │   │                                # OAuthService, PasskeyService, WorkspaceService, ApiKeyService
 │   └── infrastructure/
-│       ├── database.ts              # better-sqlite3 handle (WAL, FK; :memory: in tests) & pgExecutor
+│       ├── database.ts              # better-sqlite3 handle (WAL, FK, busy_timeout; :memory: in tests)
+│       ├── pg.ts                    # Hardened pg.Pool (bounds/timeouts/AsyncLocalStorage tx + DB spans)
+│       ├── db/unitOfWork.ts         # SqliteUnitOfWork & PgUnitOfWork (ACID, SAVEPOINT, deadlock retry)
 │       ├── db/migrate.ts            # Idempotent SQLite runner + legacy users.json import
 │       ├── db/migratePg.ts          # Idempotent PostgreSQL runner with pg_advisory_lock
-│       ├── db/migrations/           # 001_init.sql .. 015_gdpr_compliance.sql (portable SQL, never edit applied)
+│       ├── db/migrations/           # 001_init.sql .. 016_resilience_and_outbox.sql (15 portable SQL files)
 │       ├── repositories/            # Sqlite* adapters, SharedUserRepository (singletons),
 │       │                            # InMemory* (tests), Pg* adapters (Postgres)
+│       ├── resilience/              # CircuitBreaker (closed/open/half-open) & bounded Semaphore
+│       ├── cache.ts                 # InMemoryCache (LRU) & RedisCache (SCAN prefix invalidation + singleflight)
 │       ├── security/                # TotpService (6-digit ASCII + 80-bit recovery), ssrfGuard (DNS/IP blocklist)
-│       ├── oauth/                   # OAuthProviderClient (Google & GitHub with verified email check)
-│       ├── webhooks/                # WebhookDispatcher (HMAC-SHA256 + SSRF guard + secret masking)
-│       ├── outbox/                  # OutboxRelay (atomic domain event -> job queue relay)
+│       ├── oauth/                   # OAuthProviderClient (Google & GitHub with CircuitBreaker + timeout)
+│       ├── webhooks/                # WebhookDispatcher (HMAC-SHA256 + SSRF guard + dedup + CircuitBreaker)
+│       ├── outbox/                  # OutboxRelay (jittered backoff, zombie reclamation, trace propagation)
 │       ├── storage.ts               # LocalStorage (strict path.resolve containment) & S3Storage
 │       ├── audit.ts                 # SQLite/Postgres + file audit logging with stdout PII redaction
-│       ├── mailer.ts                # Mailer port + LogMailer (data/outbox/) + SMTP/Resend adapters
-│       ├── queue.ts                 # SQLite / BullMQ job queue + worker (email.send, webhooks, backoff, dead-letter)
-│       ├── redis.ts                 # Shared ioredis client for rate limiters, metrics & BullMQ
-│       └── observability.ts         # JSON logger, ESM Redis distributed metrics, Sentry & error-report hook
+│       ├── mailer.ts                # Mailer port + async LogMailer (data/outbox/) + SMTP/Resend (CircuitBreaker)
+│       ├── queue.ts                 # SQLite JobQueue (backpressure, Semaphore, deadlines, DLQ replay)
+│       ├── pgQueue.ts               # PostgreSQL PgJobQueue (FOR UPDATE SKIP LOCKED, backpressure, DLQ replay)
+│       ├── redis.ts                 # Shared ioredis client for rate limiters, metrics & cache
+│       ├── telemetry.ts             # W3C traceparent (32-hex traceId / 16-hex spanId), sampling & OTLP export
+│       └── observability.ts         # JSON logger, p50/p95/p99 latency percentiles, Prometheus & Sentry/webhook
 ├── src/
 │   ├── router.tsx                   # Real routes + guards (/login, /billing, /workspaces, /api-keys, /docs, /invite, …)
 │   ├── components/                  # MainApp, Header, Footer, Forbidden403, ui/* (Liquid Glass design system)
@@ -185,7 +193,7 @@ Route chain: authenticate (401) -> requireActiveUser (401/403)
 - **Workspaces (`/api/v1/workspaces`)**: list/create workspaces, switch active workspace (`active_org_id` cookie + `X-Organization-Id` header), manage members.
 - **API Keys (`/api/v1/api-keys`, admin-only)**: Zod-validated creation (`CreateApiKeySchema`), `sk_live_` prefix shown once, SHA-256 hashed at rest, list & revoke.
 - **Webhooks (`/api/v1/webhooks`, admin-only)**: CRUD + test ping protected by `ssrfGuard.ts` + `redirect: 'error'`, signing secrets masked on GET (returned once at creation), secrets resolved at delivery time (never stored in `jobs` payload), HMAC-SHA256 signed delivery via Outbox + Queue.
-- **Admin Audit Logs (`/api/v1/admin/audit-logs`, admin-only)**: paginated query backed by SQLite or PostgreSQL (`audit_logs` table).
+- **Admin Audit Logs & DLQ (`/api/v1/admin/audit-logs`, `/api/v1/admin/jobs/*`, admin-only)**: paginated audit log query + tenant-scoped Dead-Letter Queue inspection (`GET /api/v1/admin/jobs/dead`) and rate-limited replay (`POST /api/v1/admin/jobs/:id/replay`).
 
 ### Profile & GDPR (`/api/v1/profile`, `/api/v1/me`, all: auth + active + tenant)
 - `GET /profile` read · `PUT /profile` update name/email · `PUT /profile/password` change (revokes others, re-mints caller) · `DELETE /profile` delete own account (clears cookies).
@@ -194,12 +202,16 @@ Route chain: authenticate (401) -> requireActiveUser (401/403)
 ### Billing / Ops
 - `GET /api/v1/billing/subscription` (tenant's row incl. `access`, `graceUntil`, `hasPaymentMethod`) · `POST /api/v1/billing/checkout` (admin-only, Redis-limited Stripe Checkout Session, 501 when unconfigured) · `POST /api/v1/billing/seats` (admin-only; free-tier seat escalation blocked when live Stripe is enabled) · `POST /api/v1/billing/portal` (admin-only) · `GET /api/v1/billing/invoices` (admin-only) · `POST /api/v1/billing/usage` (admin-only) · `POST /api/v1/billing/webhook` (mounted before `apiLimiter`, raw-body HMAC, idempotent ledger, handles checkout/sync/cancel/payment_failed/succeeded + Day 0/3/7 dunning emails) · `GET /api/v1/metrics` (admin-only counters; Redis-distributed when `REDIS_URL` is configured) · `GET /api/v1/health` & `/api/v1/health/live` (open, sanitized 503 in prod).
 
-## Data & Background Flows
+## Data, Resilience & Background Flows
 
-- **Migrations** (`001_init.sql`–`015_gdpr_compliance.sql`) run at boot before listen (`migrate()` for SQLite; `migratePg()` with `pg_advisory_lock` for PostgreSQL), ledgered in `schema_migrations`. New change = new `NNN_*.sql`, portable SQL, never edit applied files.
-- **Transactional Outbox & Jobs:** Domain actions emit `outbox_events` atomically; `OutboxRelay` dispatches to `JobQueue` (SQLite atomic leases or Redis BullMQ); worker (10s tick, `unref`'d, skipped in tests) leases due rows, exponential backoff, `dead` parking, 7d prune of `done`, and automatic zombie reaper. Built-in `email.send` -> `Mailer` port (`LogMailer` to `data/outbox/` in dev) and `webhook.deliver` -> `WebhookDispatcher`.
+- **Migrations** (`001_init.sql`–`016_resilience_and_outbox.sql`, 15 files) run at boot before listen (`migrate()` for SQLite; `migratePg()` with `pg_advisory_lock` for PostgreSQL), ledgered in `schema_migrations`. New change = new `NNN_*.sql`, portable SQL, never edit applied files.
+- **ACID UnitOfWork & Connection Pool Hardening:** Multi-table mutations in `BillingService` and `UserService` execute inside `IUnitOfWork` (`SqliteUnitOfWork` with `BEGIN IMMEDIATE` + nested `SAVEPOINT`, or `PgUnitOfWork` with `AsyncLocalStorage<PoolClient>` + `SAVEPOINT` + jittered retry on `40P01`/`40001`/`SQLITE_BUSY`). `pg.Pool` enforces `PG_POOL_MAX`, `connectionTimeoutMillis`, `idleTimeoutMillis`, and `statement_timeout`.
+- **Transactional Outbox & Dual-Engine Job Queue:** Domain services persist `outbox_events` atomically inside the same `UnitOfWork`; `OutboxRelay` dispatches them with jittered backoff, zombie lock reclamation (`locked_by`/`locked_at`), and W3C `traceId` propagation. `systemModule.ts` selects `PgJobQueue` (`FOR UPDATE SKIP LOCKED`) when `DATABASE_URL` is configured or SQLite `JobQueue` locally — both enforce global & per-org admission backpressure (`503`/`429`), bounded `Semaphore` worker concurrency, ownership-fenced completion, deadline expiration (`expires_at`), and tenant-scoped admin DLQ inspection/replay.
+- **Circuit Breakers, Timeouts & Distributed Idempotency:** Outbound HTTP calls (Stripe with `Idempotency-Key`, OAuth providers, Resend/SMTP mailers, customer Webhooks with `(endpoint_id, event_id)` deduplication) are wrapped in `CircuitBreaker` + `AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)`. `IIdempotencyStore` uses atomic `tryReserve()` / `release()` rows so concurrent retries across multiple server instances receive `409 Conflict`.
+- **Tenant-Safe Cache-Aside (`ICache`):** `InMemoryCache` (LRU) or `RedisCache` (`SCAN` prefix invalidation) with singleflight promise coalescing to prevent cache stampedes and `tenantCacheKey(orgId, namespace, key)` isolation.
+- **Observability, Tracing & Graceful Draining:** Valid W3C `traceparent` propagation (32-hex `traceId`, 16-hex `spanId`, `parentSpanId`, `OTEL_TRACE_SAMPLE_RATE`), `p50`/`p95`/`p99` route latency percentiles, Prometheus exposition (`GET /api/v1/metrics?format=prometheus`), Node HTTP server timeouts (`keepAliveTimeout`/`headersTimeout`/`requestTimeout`), and `setDraining(true)` returning `503` on `/api/v1/health/ready` during `SIGTERM` shutdown.
+- **Disaster Recovery:** Verified online backups (`npm run db:backup`) and automated checksum + integrity restore drills (`npm run db:restore-drill`) documented in `DISASTER_RECOVERY.md`.
 - **Audit:** `user.registered/verified/invited/invite_accepted/password_reset/deleted/account_deleted` and admin/security events persisted to SQLite/PostgreSQL + `data/audit.log` with PII redaction on stdout.
-- **Observability:** JSON logs (`LOG_LEVEL`), `AsyncLocalStorage` trace IDs, bounded route metrics (with static ESM `getRedisClient` for distributed aggregation when Redis is enabled), 5xx -> `reportError` (log + Sentry + optional `ERROR_WEBHOOK_URL`).
 
 ## Security Posture
 
@@ -212,7 +224,7 @@ httpOnly session cookies · bcrypt hashes (`BCRYPT_ROUNDS` 10–14, default 12) 
 ## Testing
 
 ```
-Test Files  47 passed (47) · Tests  283 passed | 1 skipped (284)
+Test Files  50 passed (50) · Tests  310 passed | 1 skipped (311)
 ```
-AuthService 17 · UserService 15 · ProfileService 12 · BillingService 10 · billing client 6 · billing UI predicate 2 · password contract 3 + auth forms 3 · requireActiveUser 4 · requirePlan 8 · tenancy guard 2 · security audit regression 9 (`server/security-audit-regression.test.ts`, covering C1–C6, H1, H4, M3) · SQLite adapters 4 · Postgres repositories 16 · job queue 4 · axios interceptors 2 · health 5 · Passkeys 7 · Webhooks 6 · Observability 4 · Login account limiter 7 · Bcrypt hasher 4 · Config boot hardening 4 · OpenAPI drift 4 · App render 2 + router guards 3.
+Includes `architecture-guard.test.ts`, `tenancy-guard.test.ts`, `security-audit-regression.test.ts` (C1–C6, H1, H4, M3), `openapi-drift.test.ts`, `seo.test.ts`, and `system-design-resilience.test.ts` (11 tests covering `UnitOfWork`, Outbox backoff/reclamation, distributed Idempotency, Backpressure & DLQ replay, `PgJobQueue` `FOR UPDATE SKIP LOCKED`, `CircuitBreaker`, `Semaphore`, Singleflight `ICache`, Draining probe, W3C `traceparent`, and Prometheus metrics). CI (`.github/workflows/ci.yml`) also runs a `postgres-redis-parity` job against live `postgres:16-alpine` and `redis:7-alpine` services.
 Conventions: services tested against in-file doubles; adapters + queue against real isolated `:memory:` SQLite (`migrate(db)` in `beforeAll`); architecture tripwire `server/tenancy-guard.test.ts` (SQL org-scope + route-chain order, closed-by-default for new route files); no HTTP tests except health (rate limiters make HTTP auth tests flaky — test services instead).

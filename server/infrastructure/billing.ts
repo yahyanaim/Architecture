@@ -1,11 +1,12 @@
 import crypto from 'crypto';
+import { OUTBOUND_HTTP_TIMEOUT_MS } from '../config/index';
+import { getOrCreateCircuitBreaker } from './resilience/CircuitBreaker';
+import { startSpan } from './telemetry';
 
 // ============================================================================
 // Stripe integration WITHOUT the SDK (fetch + node:crypto only).
-// Why no `stripe` package: webhook verification is just HMAC-SHA256 and the
-// three calls we need are plain REST — a 200-line dependency surface isn't
-// justified. If call volume grows, swap this file for the SDK behind the
-// same method shapes; callers (BillingService, routes) stay untouched.
+// Hardened with CircuitBreaker, AbortSignal.timeout, Idempotency-Key forwarding,
+// and OpenTelemetry span instrumentation (System Design §3.6, §5.1, §7.2).
 // ============================================================================
 
 export interface StripePriceMap {
@@ -19,36 +20,70 @@ export class StripeError extends Error {
   }
 }
 
+const stripeCircuit = getOrCreateCircuitBreaker('stripe', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30_000,
+  // Only trip the circuit on 5xx / network / timeout errors — never on 4xx client validation faults
+  isFailure: (err) => !(err instanceof StripeError && err.status >= 400 && err.status < 500),
+});
+
 function basicAuth(secret: string): string {
   return 'Basic ' + Buffer.from(secret + ':').toString('base64');
 }
 
-async function stripeFetch(secret: string, method: string, path: string, params?: Record<string, string>): Promise<any> {
+async function stripeFetch(
+  secret: string,
+  method: string,
+  path: string,
+  params?: Record<string, string>,
+  idempotencyKey?: string
+): Promise<any> {
   const url = 'https://api.stripe.com' + path;
+  const headers: Record<string, string> = { Authorization: basicAuth(secret) };
+  if (idempotencyKey && method === 'POST') {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
   const init: RequestInit = {
     method,
-    headers: { Authorization: basicAuth(secret) },
+    headers,
+    signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS),
   };
   if (params) {
-    init.headers = { ...init.headers, 'Content-Type': 'application/x-www-form-urlencoded' };
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
     init.body = new URLSearchParams(params).toString();
   }
-  const res = await fetch(url, init);
-  const body = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) {
-    throw new StripeError(res.status, body?.error?.code ?? 'stripe_error', body?.error?.message ?? 'Stripe request failed');
-  }
-  return body;
+
+  return startSpan(
+    `http.stripe.${method}`,
+    async (span) => {
+      span.setAttribute('http.method', method);
+      span.setAttribute('http.target', path);
+      return stripeCircuit.execute(async () => {
+        const res = await fetch(url, init);
+        span.setAttribute('http.status_code', res.status);
+        const body = (await res.json().catch(() => ({}))) as any;
+        if (!res.ok) {
+          throw new StripeError(
+            res.status,
+            body?.error?.code ?? 'stripe_error',
+            body?.error?.message ?? 'Stripe request failed'
+          );
+        }
+        return body;
+      });
+    },
+    { 'peer.service': 'stripe' }
+  );
 }
 
 /**
  * Verifies a Stripe webhook signature header (`t=...,v1=...[,v1=...]`).
- * SECURITY: HMAC over `${timestamp}.${rawBody}` with timing-safe compare +
- * timestamp tolerance (default 5 min) against replay. Raw body bytes must be
- * used — hence the route mounts `express.raw()` BEFORE `express.json()`.
  */
 export function verifyWebhookSignature(
-  rawBody: Buffer | string, header: string | undefined, secret: string, toleranceSec = 300
+  rawBody: Buffer | string,
+  header: string | undefined,
+  secret: string,
+  toleranceSec = 300
 ): boolean {
   if (!header || !secret) return false;
   const parts = header.split(',').map((p) => p.trim());
@@ -78,6 +113,7 @@ export interface CheckoutInput {
   quantity?: number;
   successUrl: string;
   cancelUrl: string;
+  idempotencyKey?: string;
 }
 
 export class StripeClient {
@@ -87,7 +123,7 @@ export class StripeClient {
     return this.secretKey.length > 0;
   }
 
-  /** Creates a subscription Checkout Session; metadata ties it back to us. */
+  /** Creates a subscription Checkout Session; forwards optional Idempotency-Key to Stripe. */
   async createCheckoutSession(input: CheckoutInput): Promise<{ id: string; url: string }> {
     const qty = String(input.quantity ?? 1);
     const params: Record<string, string> = {
@@ -106,16 +142,28 @@ export class StripeClient {
     };
     if (input.customerId) params.customer = input.customerId;
     else params.customer_email = input.customerEmail;
-    const session = await stripeFetch(this.secretKey, 'POST', '/v1/checkout/sessions', params);
+    const session = await stripeFetch(
+      this.secretKey,
+      'POST',
+      '/v1/checkout/sessions',
+      params,
+      input.idempotencyKey
+    );
     return { id: session.id, url: session.url };
   }
 
   /** Customer portal for self-serve upgrades/cancels/payment updates. */
-  async createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }> {
-    const session = await stripeFetch(this.secretKey, 'POST', '/v1/billing_portal/sessions', {
-      customer: customerId,
-      return_url: returnUrl,
-    });
+  async createPortalSession(customerId: string, returnUrl: string, idempotencyKey?: string): Promise<{ url: string }> {
+    const session = await stripeFetch(
+      this.secretKey,
+      'POST',
+      '/v1/billing_portal/sessions',
+      {
+        customer: customerId,
+        return_url: returnUrl,
+      },
+      idempotencyKey
+    );
     return { url: session.url };
   }
 

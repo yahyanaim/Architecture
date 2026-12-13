@@ -11,7 +11,7 @@
     <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.8" /></a>
     <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" /></a>
     <a href="https://expressjs.com/"><img src="https://img.shields.io/badge/Node_%26_Express-ESM-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node & Express" /></a>
-    <a href="./server/architecture-guard.test.ts"><img src="https://img.shields.io/badge/Tests-297_Passing_(49_Suites)-10B981?style=flat-square&logo=vitest&logoColor=white" alt="297 Passing Tests" /></a>
+    <a href="./server/architecture-guard.test.ts"><img src="https://img.shields.io/badge/Tests-310_Passing_(50_Suites)-10B981?style=flat-square&logo=vitest&logoColor=white" alt="310 Passing Tests" /></a>
     <a href="https://github.com/huozhi/vaso"><img src="https://img.shields.io/badge/UI-Vaso_Liquid_Glass-0EA5E9?style=flat-square" alt="Vaso Liquid Glass UI" /></a>
   </p>
 
@@ -70,7 +70,8 @@ flowchart LR
 | **Identity & Auth** | `bcrypt` (configurable rounds), 15m access JWT + rotating hashed refresh tokens (reuse revokes chain), **TOTP 2FA + 80-bit recovery codes**, **WebAuthn Passkeys**, **Google & GitHub OAuth 2.0** with CSRF state & MFA gating |
 | **Multi-Tenancy & RBAC** | Multi-workspace organizations, live membership verification (`resolveTenant`), instant revocation (`requireActiveUser`), `Admin` / `User` role guards, workspace invites |
 | **Billing & Entitlements** | Stripe Hosted Checkout & Customer Portal, raw-body HMAC webhook verification before rate limiters, unique `event_id` deduplication, seat caps, metered usage & dunning states |
-| **Async & Integrations** | **Transactional Outbox** (`outbox_events`) + lease-based **Job Queue** (`jobs`) with retries/dead-lettering, tenant-scoped **API Keys** (`sk_live_...`), signed **Outbound Webhooks** with SSRF protection (`ssrfGuard.ts`) |
+| **Async & Integrations** | **Transactional Outbox** (`outbox_events` with jittered backoff & zombie reclamation) + dual SQLite / **PostgreSQL `FOR UPDATE SKIP LOCKED` Job Queue** (`jobs`) with backpressure (`429`/`503`), bounded worker concurrency, and **Admin DLQ Replay** (`/api/v1/admin/jobs/dead`), tenant-scoped **API Keys** (`sk_live_...`), signed **Outbound Webhooks** with SSRF protection (`ssrfGuard.ts`) & deduplication |
+| **System Design Resilience** | **ACID `UnitOfWork`** (`BEGIN IMMEDIATE` / PG `PoolClient` + `SAVEPOINT` + deadlock retry), distributed atomic `Idempotency-Key` reservation, **Circuit Breakers + Bounded `Semaphore`** + outbound timeouts on Stripe/OAuth/SMTP/Webhooks, **Tenant-Safe Cache-Aside + Singleflight** (LRU / Redis `SCAN`), **W3C `traceparent` Tracing**, **Prometheus Metrics (`p50/p95/p99`)**, **Graceful Draining (`503` readiness)**, and automated **Backup & Restore Drills (`RPO/RTO`)** |
 | **Security & Privacy** | Double-submit CSRF (`csrf_token` / `X-CSRF-Token`), per-caller scoped `Idempotency-Key`, Redis/in-memory IP + per-account rate limiters, production Helmet CSP, **GDPR Art. 20 JSON Export & Art. 17 30-day Purge**, PII-redacted logs & immutable Audit Log viewer |
 | **Hybrid SEO & AI Search** | Shared isomorphic SEO registry (`src/seo/seoConfig.ts`), build-time static route prerendering (`scripts/prerender-seo.ts`) + live Express HTML meta injection, `1200x630` Open Graph & Twitter Cards, Schema.org JSON-LD, dynamic `sitemap.xml` / `robots.txt` / `llms.txt`, and `X-Robots-Tag: noindex` protection on workspace/token routes |
 | **UI, Docs & i18n** | Hybrid **Vaso Liquid Glass** design system (light/dark), code-split bundles (`< 400 kB`), bilingual **French & Arabic RTL** (`29LT Azahar Display`) documentation with **6 interactive Archify 3.3 diagrams** |
@@ -112,13 +113,15 @@ Open **`http://localhost:40001`** in your browser:
 | Command | Description |
 | :--- | :--- |
 | `npm run dev` | Starts Express API + Vite HMR SPA on `http://localhost:40001` with automatic SQLite migrations |
-| `npm run doctor` | Audits runtime, `.env`, `JWT_SECRET` strength, 14 SQL migrations, Redis/Stripe/OAuth adapters, and Archify diagrams |
+| `npm run doctor` | Audits runtime, `.env`, `JWT_SECRET` strength, 15 SQL migrations, Redis/Stripe/OAuth adapters, and Archify diagrams |
 | `npm run seed` | Idempotently seeds `Acme Demo Workspace` (`pro` plan) plus verified `Admin` & `Member` demo accounts |
 | `npm run db:reset` | Drops local SQLite dev database, re-applies all migrations, and re-seeds *(hard-blocked in `NODE_ENV=production`)* |
+| `npm run db:backup` | Takes a verified online SQLite backup or `pg_dump` snapshot with SHA-256 checksum (see [`DISASTER_RECOVERY.md`](./DISASTER_RECOVERY.md)) |
+| `npm run db:restore-drill` | Verifies checksum, restores a backup into an isolated scratch target, runs integrity checks, and reports measured RTO |
 | `npm run gen:feature <Name>` | Scaffolds a complete tenant-isolated vertical slice (Entity, Port, SQLite + PG Repositories, Service, Controller, Routes, Migration, Tests) |
 | `npm run tunnel` | Shares your local `40001` server over HTTPS via `cloudflared tunnel` |
 | `npm run lint` | Runs strict full-project TypeScript verification (`tsc --noEmit`) |
-| `npm test` | Executes all **49 Vitest suites (297 tests)** in isolated in-memory databases |
+| `npm test` | Executes all **50 Vitest suites (310 tests)** in isolated in-memory databases |
 | `npm run build` | Builds optimized code-split Vite SPA (`dist/`), prerenders static SEO HTML shells + `sitemap.xml` / `robots.txt` / `llms.txt`, and bundles servers (`dist-server/` & `api/`) |
 | `npm start` | Runs the compiled production server (`NODE_ENV=production`) |
 
@@ -139,21 +142,24 @@ Architecture/
 │   ├── config/                 # Centralized env parsing & startup validation (zero process.env elsewhere)
 │   ├── domain/                 # Pure business core (zero framework/DB imports)
 │   │   ├── entities/           # User, Organization, Membership, Subscription, ApiKey, Webhook, Passkey...
-│   │   ├── interfaces/         # Repository & infrastructure port contracts (IUserRepository, IJobQueue...)
+│   │   ├── interfaces/         # Repository & infrastructure port contracts (IUnitOfWork, ICache, IJobQueue...)
 │   │   ├── services/           # AuthService, OAuthService, PasskeyService, ProfileService, BillingService...
 │   │   └── exceptions/         # Typed domain exceptions mapped cleanly by errorHandler
 │   ├── infrastructure/         # Concrete port implementations & composition root
-│   │   ├── db/                 # 14 portable SQL migrations + SQLite & pg_advisory_lock runners
+│   │   ├── db/                 # 15 portable SQL migrations + SQLite/PG runners & ACID UnitOfWork
 │   │   ├── repositories/       # 13 paired Sqlite* and Pg* adapters + SharedUserRepository facade
+│   │   ├── resilience/         # CircuitBreaker (closed/open/half-open) & bounded Semaphore
 │   │   ├── modules/            # Modular DI wiring (authModule, billingModule, workspaceModule, systemModule)
 │   │   ├── security/           # BcryptPasswordHasher, JwtTokenService, TotpService, ssrfGuard
 │   │   ├── seo/                # Express /robots.txt, /sitemap.xml, /llms.txt & SSR head/prerender injector
+│   │   ├── cache.ts            # Tenant-safe InMemoryCache (LRU) & RedisCache with singleflight coalescing
+│   │   ├── pgQueue.ts          # PostgreSQL FOR UPDATE SKIP LOCKED durable job queue + backpressure + DLQ
 │   │   └── webhooks/           # HMAC-signed outbound webhook dispatcher via Transactional Outbox
 │   ├── api/                    # Express transport layer (/api/v1)
 │   │   ├── middleware/         # authenticate, requireActiveUser, resolveTenant, authorize, csrf, idempotency
 │   │   ├── controllers/        # HTTP <-> Domain DTO translation
-│   │   └── routes/             # Versioned route definitions & OpenAPI annotations
-│   └── app.ts                  # Express middleware lifecycle & security headers
+│   │   └── routes/             # Versioned route definitions, adminJobRoutes (DLQ) & OpenAPI annotations
+│   └── app.ts                  # Express middleware lifecycle, draining readiness probe & Prometheus metrics
 ├── src/
 │   ├── components/             # App shell, Header, Footer & Vaso Liquid Glass primitives
 │   ├── context/                # Bilingual FR / Arabic RTL LanguageContext
@@ -163,7 +169,8 @@ Architecture/
 ├── public/
 │   ├── diagrams/               # 6 standalone interactive Archify 3.3 architecture diagrams
 │   └── fonts/                  # Self-hosted 29LT Azahar Display Arabic typography
-├── scripts/                    # doctor.ts, seed.ts, reset-db.ts, gen-feature.ts
+├── scripts/                    # doctor.ts, seed.ts, reset-db.ts, gen-feature.ts, backup-db.ts, restore-drill.ts
+├── DISASTER_RECOVERY.md        # RPO/RTO targets, backup automation, restore drill runbook & failover checklist
 ├── CLAUDE_SAAS_MASTER_PROMPT.md# 4-Gate Principal Architect prompt for Claude Code / AI agents
 ├── Dockerfile                  # Multi-stage non-root production image with HEALTHCHECK
 └── vercel.json                 # Full-stack Vercel SPA + Serverless API routing
@@ -180,6 +187,8 @@ Human code review eventually misses a dropped `org_id` filter or an accidental i
 - **[`server/security-audit-regression.test.ts`](./server/security-audit-regression.test.ts)** — Locks down cross-tenant deactivation, scoped idempotency keys, SSRF webhook blocking, OAuth CSRF state, RBAC seat upgrades, and single-use Passkey challenges.
 - **[`server/openapi-drift.test.ts`](./server/openapi-drift.test.ts)** — Ensures live Express routes stay synchronized with the OpenAPI specification.
 - **[`server/seo.test.ts`](./server/seo.test.ts)** — Verifies `/robots.txt`, `/sitemap.xml`, `/llms.txt`, route-specific Open Graph / JSON-LD / semantic HTML prerendering, secret-token canonical stripping, and `X-Robots-Tag: noindex` enforcement on private routes.
+- **[`server/system-design-resilience.test.ts`](./server/system-design-resilience.test.ts)** — Verifies ACID `UnitOfWork` rollback + deadlock retry detection, atomic Outbox + jittered backoff + zombie reclamation, distributed `Idempotency-Key` reservation, queue admission backpressure + DLQ replay, `PgJobQueue` `FOR UPDATE SKIP LOCKED`, `CircuitBreaker` + `Semaphore`, singleflight cache-aside, draining readiness (`503`), W3C `traceparent`, and Prometheus exposition.
+- **[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)** — Runs `lint`, `test`, `build`, plus a live `postgres-redis-parity` job against real `postgres:16-alpine` and `redis:7-alpine` containers.
 
 ---
 
@@ -219,8 +228,9 @@ Includes a built-in container `HEALTHCHECK` probing `GET /api/v1/health/live` (p
 
 | Document | Purpose |
 | :--- | :--- |
-| **[Interactive `/docs`](https://architecture-topaz-gamma.vercel.app/docs)** | Unified 13-section bilingual (`FR` / `AR` RTL) reference with 6 interactive Archify 3.3 diagrams |
-| **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Deep-dive layer blueprint, request lifecycle, and microservice extraction guide |
+| **[Interactive `/docs`](https://architecture-topaz-gamma.vercel.app/docs)** | Unified 14-section bilingual (`FR` / `AR` RTL) reference with 6 interactive Archify 3.3 diagrams |
+| **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Deep-dive layer blueprint, request lifecycle, resilience primitives, and microservice extraction guide |
+| **[`DISASTER_RECOVERY.md`](./DISASTER_RECOVERY.md)** | RPO/RTO targets, automated SQLite/PostgreSQL backup & restore drills, and failover runbook |
 | **[`AUDIT.md`](./AUDIT.md)** | Security & architectural audit remediation ledger (`C1–C6`, `H1–H8`, `M1–M6`) |
 | **[`CLAUDE_SAAS_MASTER_PROMPT.md`](./CLAUDE_SAAS_MASTER_PROMPT.md)** | 4-Gate Master Prompt (v4.1 — Clean Architecture + Liquid Glass + Six-Nines + OWASP ASVS v5.0) for Claude Code |
 | **[`SAAS_KICKOFF.md`](./SAAS_KICKOFF.md)** & **[`SAAS_SCENARIO.md`](./SAAS_SCENARIO.md)** | End-to-end walkthrough of building a vertical SaaS product on this starter |

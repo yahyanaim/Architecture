@@ -563,7 +563,7 @@ SENTRY_DSN=https://...`}
               مصفوفة التدقيق الأمني والإصلاحات (C1–M6)
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-              مغطاة بالكامل باختبارات التراجع الآلية (47 ملف اختبار · 283 اختباراً ناجحاً)
+              مغطاة بالكامل باختبارات التراجع الآلية (50 ملف اختبار · 310 اختبارات ناجحة)
             </p>
           </div>
         </div>
@@ -616,7 +616,7 @@ SENTRY_DSN=https://...`}
               1. فاحص الجاهزية <code>npm run doctor</code>
             </h3>
             <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
-              يتحقق من إصدار Node.js، وجود <code>.env</code>، قوة <code>JWT_SECRET</code>، الهجرات الـ 14، Redis، Stripe، OAuth، Mailer، التخزين، ومخططات Archify الـ 6 بضغطة واحدة.
+              يتحقق من إصدار Node.js، وجود <code>.env</code>، قوة <code>JWT_SECRET</code>، الهجرات الـ 15، Redis، Stripe، OAuth، Mailer، التخزين، ومخططات Archify الـ 6 بضغطة واحدة.
             </p>
           </div>
           <div className="liquid-glass-card rounded-2xl p-4">
@@ -651,6 +651,14 @@ SENTRY_DSN=https://...`}
               ينشئ رابط HTTPS عاماً فورياً عبر <code>cloudflared tunnel --url http://localhost:40001</code> لمشاركة التطبيق والتوثيق المباشر مع فريقك أو أصدقائك (مع السماح تلقائياً بنطاقات <code>.trycloudflare.com</code> في Vite).
             </p>
           </div>
+          <div className="liquid-glass-card rounded-2xl p-4 sm:col-span-2">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              6. النسخ الاحتياطي وتمرين الاستعادة <code>npm run db:backup</code> &amp; <code>npm run db:restore-drill</code>
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              ينشئ نسخة احتياطية حيّة مع بصمة <code>SHA-256</code>، ثم يختبر استعادتها في بيئة معزولة مع فحص سلامة البيانات وقياس زمن الاستعادة الفعلي (RTO) وفق دليل <code>DISASTER_RECOVERY.md</code>.
+            </p>
+          </div>
         </div>
 
         <div id="demo-accounts" className="mt-5 p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm">
@@ -662,9 +670,85 @@ SENTRY_DSN=https://...`}
             <div>Member : member@demo.local /  Member1234!</div>
           </div>
         </div>
+      </section>
+
+      {/* ==================================================================== */}
+      {/* SECTION 14 — SYSTEM DESIGN RESILIENCE & PRODUCTION RELIABILITY */}
+      {/* ==================================================================== */}
+      <section id="resilience-system-design" className="scroll-mt-24 liquid-glass-panel rounded-3xl p-6 sm:p-8">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-9 h-9 rounded-xl bg-slate-950 text-white dark:bg-white dark:text-slate-950 flex items-center justify-center font-bold text-sm shrink-0">
+            14
+          </div>
+          <div>
+            <h2 className="font-arabic-display text-xl sm:text-2xl font-black text-slate-950 dark:text-white">
+              صمود تصميم الأنظمة والاعتمادية الإنتاجية (35 مفهوماً)
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+              معاملات ACID، طابور PostgreSQL SKIP LOCKED، قواطع الدوائر، الكاش Singleflight، تتبع W3C وPrometheus والتعافي من الكوارث
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-transactions-queue" className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              معاملات ACID (<code>IUnitOfWork</code>) وتشديد Pool
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              تنفيذ مزدوج عبر <code>SqliteUnitOfWork</code> (<code>BEGIN IMMEDIATE</code> + <code>SAVEPOINT</code>) و<code>PgUnitOfWork</code> (<code>AsyncLocalStorage&lt;PoolClient&gt;</code> + إعادة المحاولة مع Jitter لأخطاء التعارض <code>40P01</code>/<code>40001</code>) لضمان كتابة الجداول وإطلاق أحداث <code>outbox_events</code> ذرياً، مع ضبط حدود الاتصالات والمهل في <code>pg.Pool</code>.
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              طابور <code>PgJobQueue</code> والضغط العكسي والـ DLQ
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              سحب المهام ذرياً على PostgreSQL بـ <code>FOR UPDATE SKIP LOCKED</code> وقفل الإكمال بـ <code>locked_by</code>، مع ضغط عكسي عام (<code>503</code>) ولكل مستأجر (<code>429</code>)، وتحديد التوازي بـ <code>Semaphore</code>، ومسارات إدارية معزولة لفحص وإعادة تشغيل المهام الميتة (<code>/api/v1/admin/jobs/dead</code> و<code>/:id/replay</code>).
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-breakers-cache" className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              قواطع الدوائر (<code>CircuitBreaker</code>) والتماثل الموزع
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              حماية جميع المكالمات الخارجية (Stripe مع <code>Idempotency-Key</code>، OAuth، البريد، والـ Webhooks بمنع التكرار) بقاطع دائرة ومهل <code>AbortSignal.timeout</code>، وحجز ذري موزع لمفاتيح <code>Idempotency-Key</code> عبر الخوادم (<code>tryReserve</code> / <code>409 Conflict</code>).
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              كاش معزول بالمستأجر (<code>ICache</code>) + Singleflight
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              طبقة <code>InMemoryCache</code> (LRU) و<code>RedisCache</code> (إبطال بالبادئة عبر <code>SCAN</code>) مع دمج الطلبات المتزامنة (Singleflight) لمنع تدافع الكاش وعزل مفاتيح كل منظمة عبر <code>tenantCacheKey</code>.
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-observability-dr" className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              تتبع W3C <code>traceparent</code> وPrometheus والإغلاق اللطيف
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              معرفات تتبع قياسية (32-hex <code>traceId</code> و16-hex <code>spanId</code>)، وحساب نسب زمن الاستجابة <code>p50/p95/p99</code> وتصدير Prometheus على <code>/api/v1/metrics?format=prometheus</code>، وإرجاع <code>503 draining</code> على <code>/health/ready</code> أثناء إيقاف الخادم.
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4">
+            <h3 className="font-arabic-display font-bold text-slate-950 dark:text-white mb-1">
+              التعافي من الكوارث (RPO/RTO) واختبار Postgres/Redis في CI
+            </h3>
+            <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+              أتمتة النسخ والاستعادة مع تحقق <code>SHA-256</code> في <code>DISASTER_RECOVERY.md</code>، وبوابة CI مخصصة (<code>postgres-redis-parity</code>) تختبر التطبيق ضد حاويات <code>postgres:16-alpine</code> و<code>redis:7-alpine</code> الحقيقية، مع حزمة <code>system-design-resilience.test.ts</code>.
+            </p>
+          </div>
+        </div>
 
         <div className="mt-8 pt-5 border-t border-slate-900/10 dark:border-white/15 text-center text-xs text-slate-600 dark:text-slate-300">
-          — البنية النظيفة (Clean Architecture) · توثيق ثنائي اللغة (13 قسماً · 6 مخططات Archify 3.3) — إعداد يحيى نعيم
+          — البنية النظيفة (Clean Architecture) · توثيق ثنائي اللغة (14 قسماً · 6 مخططات Archify 3.3 · 50 ملف اختبار / 310 اختبارات) — إعداد يحيى نعيم
         </div>
       </section>
     </div>

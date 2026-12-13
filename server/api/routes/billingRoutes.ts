@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { z } from 'zod';
-import { billingRepository, orgRepository, userRepository, membershipRepository, jobQueue } from '../../infrastructure/repositories/SharedUserRepository';
+import { billingRepository, orgRepository, userRepository, membershipRepository, jobQueue, unitOfWork, outboxRepository } from '../../infrastructure/repositories/SharedUserRepository';
 import { BillingService } from '../../domain/services/BillingService';
 import { Plan } from '../../domain/entities/Subscription';
 import { authenticate } from '../middleware/authenticate';
@@ -20,7 +20,7 @@ import { StripeClient, verifyWebhookSignature, priceToPlan } from '../../infrast
 
 const router = Router();
 const requireActiveUser = createRequireActiveUser(userRepository);
-const billingService = new BillingService(billingRepository, orgRepository);
+const billingService = new BillingService(billingRepository, orgRepository, unitOfWork, outboxRepository);
 const stripe = new StripeClient(STRIPE_SECRET_KEY);
 const redisClient = getRedisClient();
 
@@ -30,6 +30,11 @@ const checkoutLimiter = rateLimit({
   message: 'Too many billing attempts, please try again later',
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
+  handler: (_req, res) => {
+    res.setHeader('Retry-After', String(15 * 60));
+    res.status(429).json({ message: 'Too many billing attempts, please try again later' });
+  },
   store: redisClient
     ? new RedisStore({
         sendCommand: (...args: string[]) => redisClient.call(args[0] || '', ...args.slice(1)) as any,
@@ -97,6 +102,10 @@ router.post('/checkout', authenticate, requireActiveUser, resolveTenant, authori
       return;
     }
     const sub = await billingRepository.findByOrgId(r.tenant!.orgId);
+    const idempotencyKey =
+      (typeof req.headers['idempotency-key'] === 'string' && req.headers['idempotency-key'].trim()) ||
+      (typeof req.headers['x-idempotency-key'] === 'string' && req.headers['x-idempotency-key'].trim()) ||
+      undefined;
     const session = await stripe.createCheckoutSession({
       orgId: r.tenant!.orgId,
       plan: parsed.data.plan,
@@ -106,6 +115,7 @@ router.post('/checkout', authenticate, requireActiveUser, resolveTenant, authori
       quantity: parsed.data.seats ?? 1,
       successUrl: `${APP_URL}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
       cancelUrl: `${APP_URL}/billing`,
+      idempotencyKey,
     });
     audit('billing.checkout_created', r.account!.id, { orgId: r.tenant!.orgId, plan: parsed.data.plan, seats: parsed.data.seats ?? 1 });
     res.json({ url: session.url });

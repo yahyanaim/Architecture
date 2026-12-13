@@ -194,12 +194,13 @@ export function reportError(err: Error, ctx: Record<string, unknown> = {}): void
     }
   }
 
-  // 2. ERROR_WEBHOOK_URL fallback
+  // 2. ERROR_WEBHOOK_URL fallback (bounded timeout so slow webhooks never hang sockets)
   if (!ERROR_WEBHOOK_URL) return;
   try {
     void fetch(ERROR_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(3000),
       body: JSON.stringify({
         text: `5xx: ${err.message}`,
         ctx: redactPII(mergedCtx),
@@ -211,10 +212,31 @@ export function reportError(err: Error, ctx: Record<string, unknown> = {}): void
   }
 }
 
-// -- Request metrics (in-memory per-process fallback; Redis hash across multi-instance).
-// For cloud/Kubernetes setups, scrape Prometheus text format or push to OpenTelemetry.
-interface RouteStat { count: number; errors: number; totalMs: number }
+// -- Request metrics (in-memory latency ring-buffer + Redis hash across multi-instance).
+// Supports p50/p95/p99 latency percentiles and Prometheus text exposition (§7.1).
+const MAX_LATENCY_SAMPLES = 512;
+interface RouteStat {
+  count: number;
+  errors: number;
+  totalMs: number;
+  samples: number[];
+}
 const stats = new Map<string, RouteStat>();
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx] ?? 0;
+}
+
+export interface RouteMetricsSummary {
+  count: number;
+  errors: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+}
 
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   const start = Date.now();
@@ -224,11 +246,13 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
       : `${req.method} [unmatched]`;
     const duration = Date.now() - start;
 
-    // Local in-memory counter
-    const s = stats.get(route) ?? { count: 0, errors: 0, totalMs: 0 };
+    // Local in-memory counter + bounded latency ring buffer
+    const s = stats.get(route) ?? { count: 0, errors: 0, totalMs: 0, samples: [] };
     s.count += 1;
     if (res.statusCode >= 500) s.errors += 1;
     s.totalMs += duration;
+    if (s.samples.length >= MAX_LATENCY_SAMPLES) s.samples.shift();
+    s.samples.push(duration);
     stats.set(route, s);
 
     // Multi-instance distributed counters via Redis
@@ -251,10 +275,21 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
 }
 
 /**
- * Returns a consolidated snapshot of route metrics.
- * Reads from shared Redis hash if REDIS_URL is configured, else returns in-memory stats.
+ * Returns a consolidated snapshot of route metrics including latency percentiles.
+ * Reads counters from shared Redis hash if REDIS_URL is configured, else in-memory stats.
  */
-export async function getMetricsSnapshot(): Promise<Record<string, { count: number; errors: number; avgMs: number }>> {
+export async function getMetricsSnapshot(): Promise<Record<string, RouteMetricsSummary>> {
+  const computeLocalPercentiles = (route: string) => {
+    const local = stats.get(route);
+    if (!local || local.samples.length === 0) return { p50Ms: 0, p95Ms: 0, p99Ms: 0 };
+    const sorted = [...local.samples].sort((a, b) => a - b);
+    return {
+      p50Ms: percentile(sorted, 50),
+      p95Ms: percentile(sorted, 95),
+      p99Ms: percentile(sorted, 99),
+    };
+  };
+
   try {
     const redis = getRedisClient?.();
     if (redis) {
@@ -264,7 +299,7 @@ export async function getMetricsSnapshot(): Promise<Record<string, { count: numb
         redis.hgetall('metrics:total_ms'),
       ]);
       const routes = new Set([...Object.keys(counts), ...Object.keys(errors), ...Object.keys(totalMs)]);
-      const out: Record<string, { count: number; errors: number; avgMs: number }> = {};
+      const out: Record<string, RouteMetricsSummary> = {};
       for (const route of routes) {
         const count = parseInt(counts[route] || '0', 10);
         const errCount = parseInt(errors[route] || '0', 10);
@@ -273,6 +308,7 @@ export async function getMetricsSnapshot(): Promise<Record<string, { count: numb
           count,
           errors: errCount,
           avgMs: count > 0 ? Math.round(ms / count) : 0,
+          ...computeLocalPercentiles(route),
         };
       }
       return out;
@@ -281,9 +317,73 @@ export async function getMetricsSnapshot(): Promise<Record<string, { count: numb
     // fallback to local stats below
   }
 
-  const out: Record<string, { count: number; errors: number; avgMs: number }> = {};
+  const out: Record<string, RouteMetricsSummary> = {};
   for (const [route, s] of stats) {
-    out[route] = { count: s.count, errors: s.errors, avgMs: s.count ? Math.round(s.totalMs / s.count) : 0 };
+    out[route] = {
+      count: s.count,
+      errors: s.errors,
+      avgMs: s.count ? Math.round(s.totalMs / s.count) : 0,
+      ...computeLocalPercentiles(route),
+    };
   }
   return out;
+}
+
+/**
+ * Formats route & saturation metrics in Prometheus text exposition format (0.0.4).
+ */
+export function formatPrometheusMetrics(
+  routes: Record<string, RouteMetricsSummary>,
+  saturation?: {
+    pgPool?: { totalCount: number; idleCount: number; waitingCount: number; max: number };
+    queue?: { pending: number; running: number; dead: number; oldestQueuedAgeMs: number };
+    cache?: { hits: number; misses: number; hitRate: number };
+  }
+): string {
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const lines: string[] = [
+    '# HELP http_requests_total Total HTTP requests by route',
+    '# TYPE http_requests_total counter',
+  ];
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_requests_total{route="${esc(route)}"} ${s.count}`);
+  }
+  lines.push('# HELP http_request_errors_total Total HTTP 5xx responses by route', '# TYPE http_request_errors_total counter');
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_request_errors_total{route="${esc(route)}"} ${s.errors}`);
+  }
+  lines.push('# HELP http_request_duration_ms_p95 95th percentile HTTP request duration in ms', '# TYPE http_request_duration_ms_p95 gauge');
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_request_duration_ms_p95{route="${esc(route)}"} ${s.p95Ms}`);
+  }
+  if (saturation?.pgPool) {
+    lines.push(
+      '# HELP pg_pool_connections PostgreSQL pool connection counts',
+      '# TYPE pg_pool_connections gauge',
+      `pg_pool_connections{state="total"} ${saturation.pgPool.totalCount}`,
+      `pg_pool_connections{state="idle"} ${saturation.pgPool.idleCount}`,
+      `pg_pool_connections{state="waiting"} ${saturation.pgPool.waitingCount}`,
+      `pg_pool_connections{state="max"} ${saturation.pgPool.max}`
+    );
+  }
+  if (saturation?.queue) {
+    lines.push(
+      '# HELP job_queue_jobs Background job counts by status',
+      '# TYPE job_queue_jobs gauge',
+      `job_queue_jobs{status="queued"} ${saturation.queue.pending}`,
+      `job_queue_jobs{status="running"} ${saturation.queue.running}`,
+      `job_queue_jobs{status="dead"} ${saturation.queue.dead}`,
+      '# HELP job_queue_oldest_queued_age_ms Age in milliseconds of oldest queued job',
+      '# TYPE job_queue_oldest_queued_age_ms gauge',
+      `job_queue_oldest_queued_age_ms ${saturation.queue.oldestQueuedAgeMs}`
+    );
+  }
+  if (saturation?.cache) {
+    lines.push(
+      '# HELP cache_hit_rate Cache-aside hit ratio (0-1)',
+      '# TYPE cache_hit_rate gauge',
+      `cache_hit_rate ${saturation.cache.hitRate}`
+    );
+  }
+  return lines.join('\n') + '\n';
 }

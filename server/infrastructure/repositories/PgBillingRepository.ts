@@ -181,6 +181,25 @@ export class PgBillingRepository implements IOrganizationRepository, ISubscripti
     const idem = event.idempotencyKey ?? null;
 
     if (idem) {
+      // Single atomic INSERT ... ON CONFLICT eliminates TOCTOU duplicate usage race (§3.2)
+      const inserted = await this.db.query<UsageEventRow>(
+        `INSERT INTO usage_events (id, org_id, event_name, quantity, idempotency_key, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+         RETURNING *`,
+        [id, event.orgId, event.eventName, qty, idem, ts]
+      );
+      if (inserted.rows[0]) {
+        const r = inserted.rows[0];
+        return {
+          id: r.id,
+          orgId: r.org_id,
+          eventName: r.event_name,
+          quantity: Number(r.quantity),
+          idempotencyKey: r.idempotency_key,
+          timestamp: new Date(r.timestamp),
+        };
+      }
       const existing = await this.db.query<UsageEventRow>(
         'SELECT * FROM usage_events WHERE org_id = $1 AND idempotency_key = $2',
         [event.orgId, idem]

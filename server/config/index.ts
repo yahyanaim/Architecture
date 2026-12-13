@@ -98,6 +98,26 @@ export const DATABASE_URL = process.env.DATABASE_URL?.trim() || '';
 // Provide a custom CA bundle via `PG_SSL_CA`, or explicitly opt out only in controlled environments.
 export const PG_SSL_REJECT_UNAUTHORIZED = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
 export const PG_SSL_CA = process.env.PG_SSL_CA?.trim() || '';
+// Connection pool & timeout hardening (System Design §2.5, §3.4)
+export const PG_POOL_MAX = Math.max(1, parseInt(process.env.PG_POOL_MAX || '20', 10) || 20);
+export const PG_CONNECTION_TIMEOUT_MS = Math.max(500, parseInt(process.env.PG_CONNECTION_TIMEOUT_MS || '5000', 10) || 5000);
+export const PG_IDLE_TIMEOUT_MS = Math.max(1000, parseInt(process.env.PG_IDLE_TIMEOUT_MS || '30000', 10) || 30000);
+export const PG_STATEMENT_TIMEOUT_MS = Math.max(1000, parseInt(process.env.PG_STATEMENT_TIMEOUT_MS || '15000', 10) || 15000);
+export const SQLITE_BUSY_TIMEOUT_MS = Math.max(500, parseInt(process.env.SQLITE_BUSY_TIMEOUT_MS || '5000', 10) || 5000);
+
+// Reverse-proxy & HTTP server resilience (System Design §1.1, §1.5)
+export const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT?.trim() || '256kb';
+export const HTTP_KEEP_ALIVE_TIMEOUT_MS = Math.max(5000, parseInt(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || '65000', 10) || 65000);
+export const HTTP_HEADERS_TIMEOUT_MS = Math.max(6000, parseInt(process.env.HTTP_HEADERS_TIMEOUT_MS || '66000', 10) || 66000);
+export const HTTP_REQUEST_TIMEOUT_MS = Math.max(5000, parseInt(process.env.HTTP_REQUEST_TIMEOUT_MS || '30000', 10) || 30000);
+export const SHUTDOWN_TIMEOUT_MS = Math.max(1000, parseInt(process.env.SHUTDOWN_TIMEOUT_MS || '15000', 10) || 15000);
+
+// Queue backpressure, worker concurrency & outbound resilience (System Design §4.1–§5.1)
+export const QUEUE_MAX_DEPTH = Math.max(1, parseInt(process.env.QUEUE_MAX_DEPTH || '5000', 10) || 5000);
+export const QUEUE_MAX_ORG_DEPTH = Math.max(1, parseInt(process.env.QUEUE_MAX_ORG_DEPTH || '500', 10) || 500);
+export const QUEUE_WORKER_CONCURRENCY = Math.max(1, parseInt(process.env.QUEUE_WORKER_CONCURRENCY || '4', 10) || 4);
+export const OUTBOUND_HTTP_TIMEOUT_MS = Math.max(500, parseInt(process.env.OUTBOUND_HTTP_TIMEOUT_MS || '10000', 10) || 10000);
+export const OTEL_TRACE_SAMPLE_RATE = Math.min(1, Math.max(0, Number(process.env.OTEL_TRACE_SAMPLE_RATE ?? '1')));
 
 // Redis URL for distributed rate limiting, queue locking, and telemetry.
 // When unset, in-memory fallbacks are used automatically.
@@ -164,6 +184,21 @@ export default {
   DATABASE_URL,
   PG_SSL_REJECT_UNAUTHORIZED,
   PG_SSL_CA,
+  PG_POOL_MAX,
+  PG_CONNECTION_TIMEOUT_MS,
+  PG_IDLE_TIMEOUT_MS,
+  PG_STATEMENT_TIMEOUT_MS,
+  SQLITE_BUSY_TIMEOUT_MS,
+  JSON_BODY_LIMIT,
+  HTTP_KEEP_ALIVE_TIMEOUT_MS,
+  HTTP_HEADERS_TIMEOUT_MS,
+  HTTP_REQUEST_TIMEOUT_MS,
+  SHUTDOWN_TIMEOUT_MS,
+  QUEUE_MAX_DEPTH,
+  QUEUE_MAX_ORG_DEPTH,
+  QUEUE_WORKER_CONCURRENCY,
+  OUTBOUND_HTTP_TIMEOUT_MS,
+  OTEL_TRACE_SAMPLE_RATE,
   REDIS_URL,
   MAILER_DRIVER,
   RESEND_API_KEY,

@@ -16,7 +16,7 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
-import { IS_TEST, DB_PATH as CONFIG_DB_PATH, DATA_DIR } from '../config/index';
+import { IS_TEST, DB_PATH as CONFIG_DB_PATH, DATA_DIR, SQLITE_BUSY_TIMEOUT_MS } from '../config/index';
 
 function resolvePath(): string {
   if (IS_TEST) return ':memory:';
@@ -36,6 +36,7 @@ if (dbPath !== ':memory:') {
   db.pragma('journal_mode = WAL');
 }
 db.pragma('foreign_keys = ON');
+db.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
 
 export const DB_PATH = dbPath;
 

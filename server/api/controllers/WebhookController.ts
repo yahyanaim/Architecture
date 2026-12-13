@@ -4,7 +4,7 @@ import { WebhookEndpoint } from '../../domain/entities/WebhookEndpoint';
 import { WebhookDispatcher } from '../../infrastructure/webhooks/WebhookDispatcher';
 import { TenantRequest } from '../middleware/resolveTenant';
 import { audit } from '../../infrastructure/audit';
-import { JobQueue } from '../../infrastructure/queue';
+import { IJobQueue } from '../../domain/interfaces/IJobQueue';
 import {
   CreateWebhookEndpointSchema,
   WebhookEndpointResponseDTO,
@@ -27,7 +27,7 @@ export class WebhookController {
   constructor(
     private readonly webhookRepository: IWebhookRepository,
     private readonly webhookDispatcher: WebhookDispatcher,
-    private readonly jobQueue: JobQueue
+    private readonly jobQueue: IJobQueue
   ) {}
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {

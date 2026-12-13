@@ -24,7 +24,7 @@ function parseTtlMs(ttl, fallbackMs) {
   const unit = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2]];
   return n * unit;
 }
-var NODE_ENV, IS_PROD, IS_TEST, IS_VERCEL, DATA_DIR, DB_PATH, MIGRATIONS_DIR, JWT_SECRET, JWT_EXPIRES_IN, BCRYPT_ROUNDS, ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL_DAYS, ACCESS_COOKIE_MAX_AGE_MS, REFRESH_COOKIE_MAX_AGE_MS, APP_URL, LEGACY_API_SUNSET, LOG_LEVEL, ERROR_WEBHOOK_URL, SENTRY_DSN, SENTRY_ENVIRONMENT, OTEL_EXPORTER_OTLP_ENDPOINT, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO, STRIPE_PRICE_ENTERPRISE, CORS_ORIGINS, TRUST_PROXY, PROXY_HEADERS, PROXY_HEADERS_SEEN, PORT, DATABASE_URL, PG_SSL_REJECT_UNAUTHORIZED, PG_SSL_CA, REDIS_URL, MAILER_DRIVER, RESEND_API_KEY, MAIL_FROM, STORAGE_DRIVER, S3_BUCKET, S3_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, S3_ENDPOINT, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, RP_NAME, defaultRpId, RP_ID, RP_ORIGIN;
+var NODE_ENV, IS_PROD, IS_TEST, IS_VERCEL, DATA_DIR, DB_PATH, MIGRATIONS_DIR, JWT_SECRET, JWT_EXPIRES_IN, BCRYPT_ROUNDS, ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL_DAYS, ACCESS_COOKIE_MAX_AGE_MS, REFRESH_COOKIE_MAX_AGE_MS, APP_URL, LEGACY_API_SUNSET, LOG_LEVEL, ERROR_WEBHOOK_URL, SENTRY_DSN, SENTRY_ENVIRONMENT, OTEL_EXPORTER_OTLP_ENDPOINT, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO, STRIPE_PRICE_ENTERPRISE, CORS_ORIGINS, TRUST_PROXY, PROXY_HEADERS, PROXY_HEADERS_SEEN, PORT, DATABASE_URL, PG_SSL_REJECT_UNAUTHORIZED, PG_SSL_CA, PG_POOL_MAX, PG_CONNECTION_TIMEOUT_MS, PG_IDLE_TIMEOUT_MS, PG_STATEMENT_TIMEOUT_MS, SQLITE_BUSY_TIMEOUT_MS, JSON_BODY_LIMIT, HTTP_KEEP_ALIVE_TIMEOUT_MS, HTTP_HEADERS_TIMEOUT_MS, HTTP_REQUEST_TIMEOUT_MS, SHUTDOWN_TIMEOUT_MS, QUEUE_MAX_DEPTH, QUEUE_MAX_ORG_DEPTH, QUEUE_WORKER_CONCURRENCY, OUTBOUND_HTTP_TIMEOUT_MS, OTEL_TRACE_SAMPLE_RATE, REDIS_URL, MAILER_DRIVER, RESEND_API_KEY, MAIL_FROM, STORAGE_DRIVER, S3_BUCKET, S3_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, S3_ENDPOINT, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, RP_NAME, defaultRpId, RP_ID, RP_ORIGIN;
 var init_config = __esm({
   "server/config/index.ts"() {
     "use strict";
@@ -64,6 +64,21 @@ var init_config = __esm({
     DATABASE_URL = process.env.DATABASE_URL?.trim() || "";
     PG_SSL_REJECT_UNAUTHORIZED = process.env.PG_SSL_REJECT_UNAUTHORIZED !== "false";
     PG_SSL_CA = process.env.PG_SSL_CA?.trim() || "";
+    PG_POOL_MAX = Math.max(1, parseInt(process.env.PG_POOL_MAX || "20", 10) || 20);
+    PG_CONNECTION_TIMEOUT_MS = Math.max(500, parseInt(process.env.PG_CONNECTION_TIMEOUT_MS || "5000", 10) || 5e3);
+    PG_IDLE_TIMEOUT_MS = Math.max(1e3, parseInt(process.env.PG_IDLE_TIMEOUT_MS || "30000", 10) || 3e4);
+    PG_STATEMENT_TIMEOUT_MS = Math.max(1e3, parseInt(process.env.PG_STATEMENT_TIMEOUT_MS || "15000", 10) || 15e3);
+    SQLITE_BUSY_TIMEOUT_MS = Math.max(500, parseInt(process.env.SQLITE_BUSY_TIMEOUT_MS || "5000", 10) || 5e3);
+    JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT?.trim() || "256kb";
+    HTTP_KEEP_ALIVE_TIMEOUT_MS = Math.max(5e3, parseInt(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || "65000", 10) || 65e3);
+    HTTP_HEADERS_TIMEOUT_MS = Math.max(6e3, parseInt(process.env.HTTP_HEADERS_TIMEOUT_MS || "66000", 10) || 66e3);
+    HTTP_REQUEST_TIMEOUT_MS = Math.max(5e3, parseInt(process.env.HTTP_REQUEST_TIMEOUT_MS || "30000", 10) || 3e4);
+    SHUTDOWN_TIMEOUT_MS = Math.max(1e3, parseInt(process.env.SHUTDOWN_TIMEOUT_MS || "15000", 10) || 15e3);
+    QUEUE_MAX_DEPTH = Math.max(1, parseInt(process.env.QUEUE_MAX_DEPTH || "5000", 10) || 5e3);
+    QUEUE_MAX_ORG_DEPTH = Math.max(1, parseInt(process.env.QUEUE_MAX_ORG_DEPTH || "500", 10) || 500);
+    QUEUE_WORKER_CONCURRENCY = Math.max(1, parseInt(process.env.QUEUE_WORKER_CONCURRENCY || "4", 10) || 4);
+    OUTBOUND_HTTP_TIMEOUT_MS = Math.max(500, parseInt(process.env.OUTBOUND_HTTP_TIMEOUT_MS || "10000", 10) || 1e4);
+    OTEL_TRACE_SAMPLE_RATE = Math.min(1, Math.max(0, Number(process.env.OTEL_TRACE_SAMPLE_RATE ?? "1")));
     REDIS_URL = process.env.REDIS_URL?.trim() || "";
     MAILER_DRIVER = process.env.MAILER_DRIVER?.trim() || "log";
     RESEND_API_KEY = process.env.RESEND_API_KEY?.trim() || "";
@@ -90,104 +105,8 @@ var init_config = __esm({
   }
 });
 
-// server/infrastructure/pg.ts
-var pg_exports = {};
-__export(pg_exports, {
-  closePgPool: () => closePgPool,
-  getPgPool: () => getPgPool,
-  pgExecutor: () => pgExecutor
-});
-import pg from "pg";
-function getPgPool() {
-  if (!pool) {
-    if (!DATABASE_URL) {
-      throw new Error("DATABASE_URL is not set in configuration");
-    }
-    const isLocalhost = DATABASE_URL.includes("localhost") || DATABASE_URL.includes("127.0.0.1");
-    const useSsl = IS_PROD && !isLocalhost;
-    pool = new Pool({
-      connectionString: DATABASE_URL,
-      ssl: useSsl ? {
-        rejectUnauthorized: PG_SSL_REJECT_UNAUTHORIZED,
-        ...PG_SSL_CA ? { ca: PG_SSL_CA } : {}
-      } : void 0
-    });
-  }
-  return pool;
-}
-async function closePgPool() {
-  if (pool) {
-    await pool.end();
-    pool = null;
-  }
-}
-var Pool, pool, pgExecutor;
-var init_pg = __esm({
-  "server/infrastructure/pg.ts"() {
-    "use strict";
-    init_config();
-    ({ Pool } = pg);
-    pool = null;
-    pgExecutor = {
-      async query(text, params) {
-        const p = getPgPool();
-        const result = await p.query(text, params);
-        return {
-          rows: result.rows,
-          rowCount: result.rowCount
-        };
-      }
-    };
-  }
-});
-
-// server/vercel-handler.ts
-import crypto21 from "crypto";
-import bcrypt2 from "bcryptjs";
-
-// server/app.ts
-import express2 from "express";
-import path5 from "path";
-import fs6 from "fs";
-import cors from "cors";
-import helmet from "helmet";
-import morgan from "morgan";
-import cookieParser from "cookie-parser";
-import rateLimit4 from "express-rate-limit";
-
-// server/domain/exceptions/AppError.ts
-var AppError = class extends Error {
-  constructor(message, statusCode, isOperational = true) {
-    super(message);
-    this.message = message;
-    this.statusCode = statusCode;
-    this.isOperational = isOperational;
-    Object.setPrototypeOf(this, new.target.prototype);
-    Error.captureStackTrace(this);
-  }
-};
-
-// server/domain/exceptions/ValidationException.ts
-var ValidationException = class extends AppError {
-  constructor(message, errors) {
-    super(message, 422);
-    this.errors = errors;
-  }
-};
-
-// server/api/middleware/errorHandler.ts
-import { StatusCodes } from "http-status-codes";
-
-// server/infrastructure/observability.ts
-init_config();
-import { AsyncLocalStorage } from "async_hooks";
-import * as Sentry from "@sentry/node";
-
 // server/infrastructure/redis.ts
-init_config();
 import Redis from "ioredis";
-var client = null;
-var isRedisActive = Boolean(REDIS_URL);
 function getRedisClient() {
   if (!REDIS_URL) return null;
   if (!client) {
@@ -205,16 +124,26 @@ function getRedisClient() {
   }
   return client;
 }
+var client, isRedisActive;
+var init_redis = __esm({
+  "server/infrastructure/redis.ts"() {
+    "use strict";
+    init_config();
+    init_observability();
+    client = null;
+    isRedisActive = Boolean(REDIS_URL);
+  }
+});
 
 // server/infrastructure/observability.ts
-var traceStorage = new AsyncLocalStorage();
+import { AsyncLocalStorage } from "async_hooks";
+import * as Sentry from "@sentry/node";
 function runWithTraceContext(context, fn) {
   return traceStorage.run(context, fn);
 }
 function getTraceContext() {
   return traceStorage.getStore();
 }
-var sentryInitialized = false;
 function initSentry(dsn = SENTRY_DSN, environment = SENTRY_ENVIRONMENT) {
   if (!dsn) return false;
   try {
@@ -231,23 +160,6 @@ function initSentry(dsn = SENTRY_DSN, environment = SENTRY_ENVIRONMENT) {
     return false;
   }
 }
-if (SENTRY_DSN) {
-  initSentry();
-}
-var ORDER = { debug: 0, info: 1, warn: 2, error: 3 };
-var MIN = ["debug", "info", "warn", "error"].includes(LOG_LEVEL) ? LOG_LEVEL : "info";
-var EMAIL_REGEX = /[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+/g;
-var SENSITIVE_KEYS = /* @__PURE__ */ new Set([
-  "email",
-  "password",
-  "secret",
-  "token",
-  "authorization",
-  "creditcard",
-  "recoverycode",
-  "apikey",
-  "keyhash"
-]);
 function redactPII(value) {
   if (typeof value === "string") {
     return value.replace(EMAIL_REGEX, "***");
@@ -294,19 +206,6 @@ function emit(level, msg, fields = {}) {
   if (level === "error" || level === "warn") console.error(line);
   else console.log(line);
 }
-var logger = {
-  debug: (msg, fields) => emit("debug", msg, fields),
-  info: (msg, fields) => emit("info", msg, fields),
-  warn: (msg, fields) => emit("warn", msg, fields),
-  error: (msg, fields) => emit("error", msg, fields),
-  /** Logger bound to a request (propagates `x-request-id` and `x-trace-id` into every line). */
-  forRequest: (req) => ({
-    debug: (msg, fields) => emit("debug", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
-    info: (msg, fields) => emit("info", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
-    warn: (msg, fields) => emit("warn", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
-    error: (msg, fields) => emit("error", msg, { requestId: req.requestId, traceId: req.traceId, ...fields })
-  })
-};
 function reportError(err, ctx = {}) {
   const activeCtx = getTraceContext();
   const traceId = ctx.traceId || ctx.requestId || activeCtx?.traceId;
@@ -341,6 +240,7 @@ function reportError(err, ctx = {}) {
     void fetch(ERROR_WEBHOOK_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(3e3),
       body: JSON.stringify({
         text: `5xx: ${err.message}`,
         ctx: redactPII(mergedCtx),
@@ -350,16 +250,22 @@ function reportError(err, ctx = {}) {
   } catch {
   }
 }
-var stats = /* @__PURE__ */ new Map();
+function percentile(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p / 100 * sorted.length) - 1));
+  return sorted[idx] ?? 0;
+}
 function metricsMiddleware(req, res, next) {
   const start = Date.now();
   res.on("finish", () => {
     const route = req.route?.path ? `${req.method} ${req.baseUrl + req.route.path}` : `${req.method} [unmatched]`;
     const duration = Date.now() - start;
-    const s = stats.get(route) ?? { count: 0, errors: 0, totalMs: 0 };
+    const s = stats.get(route) ?? { count: 0, errors: 0, totalMs: 0, samples: [] };
     s.count += 1;
     if (res.statusCode >= 500) s.errors += 1;
     s.totalMs += duration;
+    if (s.samples.length >= MAX_LATENCY_SAMPLES) s.samples.shift();
+    s.samples.push(duration);
     stats.set(route, s);
     try {
       const redis = getRedisClient?.();
@@ -379,6 +285,16 @@ function metricsMiddleware(req, res, next) {
   next();
 }
 async function getMetricsSnapshot() {
+  const computeLocalPercentiles = (route) => {
+    const local = stats.get(route);
+    if (!local || local.samples.length === 0) return { p50Ms: 0, p95Ms: 0, p99Ms: 0 };
+    const sorted = [...local.samples].sort((a, b) => a - b);
+    return {
+      p50Ms: percentile(sorted, 50),
+      p95Ms: percentile(sorted, 95),
+      p99Ms: percentile(sorted, 99)
+    };
+  };
   try {
     const redis = getRedisClient?.();
     if (redis) {
@@ -396,7 +312,8 @@ async function getMetricsSnapshot() {
         out2[route] = {
           count,
           errors: errCount,
-          avgMs: count > 0 ? Math.round(ms / count) : 0
+          avgMs: count > 0 ? Math.round(ms / count) : 0,
+          ...computeLocalPercentiles(route)
         };
       }
       return out2;
@@ -405,16 +322,545 @@ async function getMetricsSnapshot() {
   }
   const out = {};
   for (const [route, s] of stats) {
-    out[route] = { count: s.count, errors: s.errors, avgMs: s.count ? Math.round(s.totalMs / s.count) : 0 };
+    out[route] = {
+      count: s.count,
+      errors: s.errors,
+      avgMs: s.count ? Math.round(s.totalMs / s.count) : 0,
+      ...computeLocalPercentiles(route)
+    };
   }
   return out;
 }
+function formatPrometheusMetrics(routes, saturation) {
+  const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const lines = [
+    "# HELP http_requests_total Total HTTP requests by route",
+    "# TYPE http_requests_total counter"
+  ];
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_requests_total{route="${esc(route)}"} ${s.count}`);
+  }
+  lines.push("# HELP http_request_errors_total Total HTTP 5xx responses by route", "# TYPE http_request_errors_total counter");
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_request_errors_total{route="${esc(route)}"} ${s.errors}`);
+  }
+  lines.push("# HELP http_request_duration_ms_p95 95th percentile HTTP request duration in ms", "# TYPE http_request_duration_ms_p95 gauge");
+  for (const [route, s] of Object.entries(routes)) {
+    lines.push(`http_request_duration_ms_p95{route="${esc(route)}"} ${s.p95Ms}`);
+  }
+  if (saturation?.pgPool) {
+    lines.push(
+      "# HELP pg_pool_connections PostgreSQL pool connection counts",
+      "# TYPE pg_pool_connections gauge",
+      `pg_pool_connections{state="total"} ${saturation.pgPool.totalCount}`,
+      `pg_pool_connections{state="idle"} ${saturation.pgPool.idleCount}`,
+      `pg_pool_connections{state="waiting"} ${saturation.pgPool.waitingCount}`,
+      `pg_pool_connections{state="max"} ${saturation.pgPool.max}`
+    );
+  }
+  if (saturation?.queue) {
+    lines.push(
+      "# HELP job_queue_jobs Background job counts by status",
+      "# TYPE job_queue_jobs gauge",
+      `job_queue_jobs{status="queued"} ${saturation.queue.pending}`,
+      `job_queue_jobs{status="running"} ${saturation.queue.running}`,
+      `job_queue_jobs{status="dead"} ${saturation.queue.dead}`,
+      "# HELP job_queue_oldest_queued_age_ms Age in milliseconds of oldest queued job",
+      "# TYPE job_queue_oldest_queued_age_ms gauge",
+      `job_queue_oldest_queued_age_ms ${saturation.queue.oldestQueuedAgeMs}`
+    );
+  }
+  if (saturation?.cache) {
+    lines.push(
+      "# HELP cache_hit_rate Cache-aside hit ratio (0-1)",
+      "# TYPE cache_hit_rate gauge",
+      `cache_hit_rate ${saturation.cache.hitRate}`
+    );
+  }
+  return lines.join("\n") + "\n";
+}
+var traceStorage, sentryInitialized, ORDER, MIN, EMAIL_REGEX, SENSITIVE_KEYS, logger, MAX_LATENCY_SAMPLES, stats;
+var init_observability = __esm({
+  "server/infrastructure/observability.ts"() {
+    "use strict";
+    init_config();
+    init_redis();
+    traceStorage = new AsyncLocalStorage();
+    sentryInitialized = false;
+    if (SENTRY_DSN) {
+      initSentry();
+    }
+    ORDER = { debug: 0, info: 1, warn: 2, error: 3 };
+    MIN = ["debug", "info", "warn", "error"].includes(LOG_LEVEL) ? LOG_LEVEL : "info";
+    EMAIL_REGEX = /[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+/g;
+    SENSITIVE_KEYS = /* @__PURE__ */ new Set([
+      "email",
+      "password",
+      "secret",
+      "token",
+      "authorization",
+      "creditcard",
+      "recoverycode",
+      "apikey",
+      "keyhash"
+    ]);
+    logger = {
+      debug: (msg, fields) => emit("debug", msg, fields),
+      info: (msg, fields) => emit("info", msg, fields),
+      warn: (msg, fields) => emit("warn", msg, fields),
+      error: (msg, fields) => emit("error", msg, fields),
+      /** Logger bound to a request (propagates `x-request-id` and `x-trace-id` into every line). */
+      forRequest: (req) => ({
+        debug: (msg, fields) => emit("debug", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
+        info: (msg, fields) => emit("info", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
+        warn: (msg, fields) => emit("warn", msg, { requestId: req.requestId, traceId: req.traceId, ...fields }),
+        error: (msg, fields) => emit("error", msg, { requestId: req.requestId, traceId: req.traceId, ...fields })
+      })
+    };
+    MAX_LATENCY_SAMPLES = 512;
+    stats = /* @__PURE__ */ new Map();
+  }
+});
+
+// server/infrastructure/telemetry.ts
+import crypto from "crypto";
+function generateTraceId() {
+  return crypto.randomBytes(16).toString("hex");
+}
+function generateSpanId() {
+  return crypto.randomBytes(8).toString("hex");
+}
+function normalizeHexTraceId(raw) {
+  if (!raw) return generateTraceId();
+  const stripped = raw.toLowerCase().replace(/-/g, "");
+  if (HEX_32.test(stripped)) return stripped;
+  return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 32);
+}
+function parseTraceparent(header) {
+  if (!header) return null;
+  const parts = header.trim().toLowerCase().split("-");
+  if (parts.length !== 4) return null;
+  const [version, traceId, parentSpanId, flags] = parts;
+  if (version !== "00" || !HEX_32.test(traceId) || !HEX_16.test(parentSpanId)) return null;
+  if (traceId === "00000000000000000000000000000000" || parentSpanId === "0000000000000000") return null;
+  const sampled = (parseInt(flags || "01", 16) & 1) === 1;
+  return { traceId, parentSpanId, sampled };
+}
+function formatTraceparent(traceId, spanId, sampled = true) {
+  return `00-${normalizeHexTraceId(traceId)}-${HEX_16.test(spanId) ? spanId : generateSpanId()}-${sampled ? "01" : "00"}`;
+}
+async function startSpan(name, fn, attributes) {
+  const activeCtx = getTraceContext();
+  const traceId = normalizeHexTraceId(activeCtx?.traceId);
+  const parentSpanId = typeof activeCtx?.spanId === "string" ? activeCtx.spanId : void 0;
+  const span = new Span(name, traceId, attributes, parentSpanId);
+  return runWithTraceContext(
+    { ...activeCtx, traceId: span.traceId, spanId: span.spanId, requestId: activeCtx?.requestId },
+    async () => {
+      try {
+        const result = await fn(span);
+        span.setStatus("ok");
+        return result;
+      } catch (err) {
+        span.recordException(err);
+        throw err;
+      } finally {
+        span.end();
+      }
+    }
+  );
+}
+var HEX_32, HEX_16, Span;
+var init_telemetry = __esm({
+  "server/infrastructure/telemetry.ts"() {
+    "use strict";
+    init_observability();
+    init_config();
+    HEX_32 = /^[0-9a-f]{32}$/;
+    HEX_16 = /^[0-9a-f]{16}$/;
+    Span = class {
+      constructor(name, traceId, initialAttributes = {}, parentSpanId) {
+        this.name = name;
+        this.status = { code: "ok" };
+        this.spanId = generateSpanId();
+        this.traceId = normalizeHexTraceId(traceId || getTraceContext()?.traceId);
+        this.parentSpanId = parentSpanId || getTraceContext()?.spanId;
+        this.startTime = Date.now();
+        this.attributes = { ...initialAttributes };
+      }
+      setAttribute(key, value) {
+        this.attributes[key] = value;
+        return this;
+      }
+      setAttributes(attrs) {
+        Object.assign(this.attributes, attrs);
+        return this;
+      }
+      setStatus(code, message) {
+        this.status = { code, message };
+        return this;
+      }
+      recordException(err) {
+        this.status = { code: "error", message: err.message };
+        this.attributes["error.name"] = err.name;
+        this.attributes["error.message"] = err.message;
+        this.attributes["error.stack"] = err.stack;
+        return this;
+      }
+      end() {
+        if (this.endTime) return;
+        this.endTime = Date.now();
+        const durationMs = this.endTime - this.startTime;
+        if (this.status.code === "error") {
+          logger.warn(`[otel:span] ${this.name} failed`, {
+            traceId: this.traceId,
+            spanId: this.spanId,
+            parentSpanId: this.parentSpanId,
+            durationMs,
+            status: this.status,
+            ...this.attributes
+          });
+        } else {
+          logger.debug(`[otel:span] ${this.name}`, {
+            traceId: this.traceId,
+            spanId: this.spanId,
+            parentSpanId: this.parentSpanId,
+            durationMs,
+            status: this.status,
+            ...this.attributes
+          });
+        }
+        if (OTEL_EXPORTER_OTLP_ENDPOINT && (this.status.code === "error" || Math.random() <= OTEL_TRACE_SAMPLE_RATE)) {
+          void fetch(`${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/traces`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(3e3),
+            body: JSON.stringify({
+              resourceSpans: [
+                {
+                  scopeSpans: [
+                    {
+                      spans: [
+                        {
+                          traceId: this.traceId,
+                          spanId: this.spanId,
+                          ...this.parentSpanId ? { parentSpanId: this.parentSpanId } : {},
+                          name: this.name,
+                          startTimeUnixNano: String(this.startTime * 1e6),
+                          endTimeUnixNano: String(this.endTime * 1e6),
+                          attributes: Object.entries(this.attributes).map(([key, val]) => ({
+                            key,
+                            value: { stringValue: String(val) }
+                          }))
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            })
+          }).catch(() => {
+          });
+        }
+      }
+      getContext() {
+        return { traceId: this.traceId, spanId: this.spanId, parentSpanId: this.parentSpanId };
+      }
+    };
+  }
+});
+
+// server/infrastructure/pg.ts
+var pg_exports = {};
+__export(pg_exports, {
+  closePgPool: () => closePgPool,
+  getActivePgClient: () => getActivePgClient,
+  getPgPool: () => getPgPool,
+  getPgPoolStats: () => getPgPoolStats,
+  pgExecutor: () => pgExecutor,
+  runWithPgClient: () => runWithPgClient
+});
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import pg from "pg";
+function runWithPgClient(client2, fn) {
+  return txClientStorage.run(client2, fn);
+}
+function getActivePgClient() {
+  return txClientStorage.getStore();
+}
+function getPgPool() {
+  if (!pool) {
+    if (!DATABASE_URL) {
+      throw new Error("DATABASE_URL is not set in configuration");
+    }
+    const isLocalhost = DATABASE_URL.includes("localhost") || DATABASE_URL.includes("127.0.0.1");
+    const useSsl = IS_PROD && !isLocalhost;
+    pool = new Pool({
+      connectionString: DATABASE_URL,
+      max: PG_POOL_MAX,
+      connectionTimeoutMillis: PG_CONNECTION_TIMEOUT_MS,
+      idleTimeoutMillis: PG_IDLE_TIMEOUT_MS,
+      statement_timeout: PG_STATEMENT_TIMEOUT_MS,
+      ssl: useSsl ? {
+        rejectUnauthorized: PG_SSL_REJECT_UNAUTHORIZED,
+        ...PG_SSL_CA ? { ca: PG_SSL_CA } : {}
+      } : void 0
+    });
+    pool.on("error", (err) => {
+      logger.error("[pg] unexpected idle client error", { error: err.message });
+    });
+  }
+  return pool;
+}
+function getPgPoolStats() {
+  if (!pool) {
+    return { active: false, totalCount: 0, idleCount: 0, waitingCount: 0, max: PG_POOL_MAX };
+  }
+  return {
+    active: true,
+    totalCount: pool.totalCount,
+    idleCount: pool.idleCount,
+    waitingCount: pool.waitingCount,
+    max: PG_POOL_MAX
+  };
+}
+async function closePgPool() {
+  if (pool) {
+    await pool.end();
+    pool = null;
+  }
+}
+function sqlOperationName(text) {
+  const m = /^\s*([a-zA-Z]+)/.exec(text);
+  return m?.[1]?.toUpperCase() || "QUERY";
+}
+var Pool, pool, txClientStorage, pgExecutor;
+var init_pg = __esm({
+  "server/infrastructure/pg.ts"() {
+    "use strict";
+    init_config();
+    init_observability();
+    init_telemetry();
+    ({ Pool } = pg);
+    pool = null;
+    txClientStorage = new AsyncLocalStorage2();
+    pgExecutor = {
+      async query(text, params) {
+        const activeClient = getActivePgClient();
+        const runner = activeClient ?? getPgPool();
+        const op = sqlOperationName(text);
+        return startSpan(
+          `db.pg.${op}`,
+          async (span) => {
+            span.setAttribute("db.system", "postgresql");
+            span.setAttribute("db.operation", op);
+            span.setAttribute("db.in_transaction", Boolean(activeClient));
+            const result = await runner.query(text, params);
+            span.setAttribute("db.row_count", result.rowCount ?? result.rows.length);
+            return {
+              rows: result.rows,
+              rowCount: result.rowCount
+            };
+          },
+          { "db.system": "postgresql" }
+        );
+      }
+    };
+  }
+});
+
+// server/vercel-handler.ts
+import crypto24 from "crypto";
+import bcrypt2 from "bcryptjs";
+
+// server/app.ts
+import express2 from "express";
+import path5 from "path";
+import fs6 from "fs";
+import cors from "cors";
+import helmet from "helmet";
+import morgan from "morgan";
+import cookieParser from "cookie-parser";
+import rateLimit5 from "express-rate-limit";
+
+// server/domain/exceptions/AppError.ts
+var AppError = class extends Error {
+  constructor(message, statusCode, isOperational = true) {
+    super(message);
+    this.message = message;
+    this.statusCode = statusCode;
+    this.isOperational = isOperational;
+    Object.setPrototypeOf(this, new.target.prototype);
+    Error.captureStackTrace(this);
+  }
+};
+
+// server/domain/exceptions/ValidationException.ts
+var ValidationException = class extends AppError {
+  constructor(message, errors) {
+    super(message, 422);
+    this.errors = errors;
+  }
+};
+
+// server/domain/interfaces/IJobQueue.ts
+var QueueBackpressureError = class extends AppError {
+  constructor(message, statusCode = 503, retryAfterSec = 10) {
+    super(message, statusCode);
+    this.retryAfterSec = retryAfterSec;
+    this.name = "QueueBackpressureError";
+  }
+};
+
+// server/infrastructure/resilience/CircuitBreaker.ts
+init_observability();
+var CircuitOpenError = class extends Error {
+  constructor(circuitName, retryAfterMs) {
+    super(`Circuit breaker "${circuitName}" is open; failing fast for ${Math.ceil(retryAfterMs / 1e3)}s`);
+    this.circuitName = circuitName;
+    this.retryAfterMs = retryAfterMs;
+    this.statusCode = 503;
+    this.code = "CIRCUIT_OPEN";
+    this.name = "CircuitOpenError";
+  }
+};
+var CircuitBreaker = class {
+  constructor(name, options2 = {}) {
+    this.name = name;
+    this.state = "closed";
+    this.consecutiveFailures = 0;
+    this.openedAt = null;
+    this.halfOpenProbes = 0;
+    this.failureThreshold = Math.max(1, options2.failureThreshold ?? 5);
+    this.resetTimeoutMs = Math.max(50, options2.resetTimeoutMs ?? 3e4);
+    this.halfOpenMaxProbes = Math.max(1, options2.halfOpenMaxProbes ?? 1);
+    this.isFailure = options2.isFailure ?? (() => true);
+  }
+  getState() {
+    if (this.state === "open" && this.openedAt !== null) {
+      if (Date.now() - this.openedAt >= this.resetTimeoutMs) {
+        this.state = "half-open";
+        this.halfOpenProbes = 0;
+      }
+    }
+    return this.state;
+  }
+  snapshot() {
+    return {
+      name: this.name,
+      state: this.getState(),
+      consecutiveFailures: this.consecutiveFailures,
+      openedAt: this.openedAt,
+      halfOpenProbes: this.halfOpenProbes
+    };
+  }
+  reset() {
+    this.state = "closed";
+    this.consecutiveFailures = 0;
+    this.openedAt = null;
+    this.halfOpenProbes = 0;
+  }
+  async execute(fn) {
+    const current = this.getState();
+    if (current === "open") {
+      const elapsed = this.openedAt ? Date.now() - this.openedAt : 0;
+      const retryAfterMs = Math.max(0, this.resetTimeoutMs - elapsed);
+      throw new CircuitOpenError(this.name, retryAfterMs);
+    }
+    if (current === "half-open") {
+      if (this.halfOpenProbes >= this.halfOpenMaxProbes) {
+        throw new CircuitOpenError(this.name, 1e3);
+      }
+      this.halfOpenProbes += 1;
+    }
+    try {
+      const result = await fn();
+      this.onSuccess();
+      return result;
+    } catch (err) {
+      if (this.isFailure(err)) {
+        this.onFailure(err);
+      } else if (current === "half-open") {
+        this.halfOpenProbes = Math.max(0, this.halfOpenProbes - 1);
+      }
+      throw err;
+    }
+  }
+  onSuccess() {
+    if (this.state !== "closed") {
+      logger.info("[circuit-breaker] recovered and closed", { circuit: this.name });
+    }
+    this.state = "closed";
+    this.consecutiveFailures = 0;
+    this.openedAt = null;
+    this.halfOpenProbes = 0;
+  }
+  onFailure(err) {
+    this.consecutiveFailures += 1;
+    if (this.state === "half-open" || this.consecutiveFailures >= this.failureThreshold) {
+      const prevState = this.state;
+      this.state = "open";
+      this.openedAt = Date.now();
+      this.halfOpenProbes = 0;
+      if (prevState !== "open") {
+        logger.warn("[circuit-breaker] opened", {
+          circuit: this.name,
+          consecutiveFailures: this.consecutiveFailures,
+          resetTimeoutMs: this.resetTimeoutMs,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
+  }
+};
+var Semaphore = class {
+  constructor(maxConcurrent) {
+    this.maxConcurrent = maxConcurrent;
+    this.active = 0;
+    this.waiters = [];
+    if (maxConcurrent < 1) throw new Error("Semaphore maxConcurrent must be >= 1");
+  }
+  async run(fn) {
+    if (this.active >= this.maxConcurrent) {
+      await new Promise((resolve) => this.waiters.push(resolve));
+    }
+    this.active += 1;
+    try {
+      return await fn();
+    } finally {
+      this.active -= 1;
+      const next = this.waiters.shift();
+      if (next) next();
+    }
+  }
+  get inUse() {
+    return this.active;
+  }
+  get queued() {
+    return this.waiters.length;
+  }
+};
+var breakerRegistry = /* @__PURE__ */ new Map();
+function getOrCreateCircuitBreaker(name, options2) {
+  let b = breakerRegistry.get(name);
+  if (!b) {
+    b = new CircuitBreaker(name, options2);
+    breakerRegistry.set(name, b);
+  }
+  return b;
+}
+function getCircuitBreakerSnapshots() {
+  return Array.from(breakerRegistry.values()).map((b) => b.snapshot());
+}
 
 // server/api/middleware/errorHandler.ts
+init_observability();
 init_config();
+import { StatusCodes } from "http-status-codes";
 var errorHandler = (err, _req, res, _next) => {
-  console.error("[Error]", err);
+  const traceId = _req.traceId || _req.requestId;
   if (err instanceof ValidationException) {
+    logger.warn("[http] validation error", { message: err.message, traceId });
     res.status(err.statusCode).json({
       error: "Validation Error",
       message: err.message,
@@ -422,14 +868,37 @@ var errorHandler = (err, _req, res, _next) => {
     });
     return;
   }
+  if (err instanceof QueueBackpressureError) {
+    res.setHeader("Retry-After", String(err.retryAfterSec));
+    logger.warn("[http] queue backpressure", { status: err.statusCode, message: err.message, traceId });
+    res.status(err.statusCode).json({
+      error: err.name,
+      message: err.message,
+      retryAfterSec: err.retryAfterSec
+    });
+    return;
+  }
+  if (err instanceof CircuitOpenError) {
+    const retryAfterSec = Math.max(1, Math.ceil(err.retryAfterMs / 1e3));
+    res.setHeader("Retry-After", String(retryAfterSec));
+    logger.warn("[http] circuit breaker open", { circuit: err.circuitName, retryAfterSec, traceId });
+    res.status(StatusCodes.SERVICE_UNAVAILABLE).json({
+      error: "Service Unavailable",
+      code: err.code,
+      message: "Upstream dependency temporarily unavailable; please retry shortly.",
+      retryAfterSec,
+      traceId
+    });
+    return;
+  }
   if (err instanceof AppError) {
+    logger.warn("[http] operational error", { name: err.name, status: err.statusCode, message: err.message, traceId });
     res.status(err.statusCode).json({
       error: err.name,
       message: err.message
     });
     return;
   }
-  const traceId = _req.traceId || _req.requestId;
   reportError(err, {
     url: _req.url,
     method: _req.method,
@@ -444,20 +913,29 @@ var errorHandler = (err, _req, res, _next) => {
 };
 
 // server/api/middleware/requestId.ts
-import crypto from "crypto";
+init_observability();
+init_telemetry();
+import crypto2 from "crypto";
 var requestId = (req, res, next) => {
+  const parsedW3c = parseTraceparent(req.headers["traceparent"]);
   const incomingReqId = req.headers["x-request-id"];
-  const incomingTraceId = req.headers["x-trace-id"] || incomingReqId;
-  const id = incomingReqId || crypto.randomUUID();
-  const traceId = incomingTraceId || id;
+  const incomingTraceId = req.headers["x-trace-id"];
+  const id = incomingReqId || crypto2.randomUUID();
+  const traceId = parsedW3c?.traceId || (incomingTraceId ? incomingTraceId : incomingReqId ? incomingReqId : generateTraceId());
+  const spanId = generateSpanId();
   req.requestId = id;
   req.traceId = traceId;
+  req.spanId = spanId;
   res.setHeader("x-request-id", id);
   res.setHeader("x-trace-id", traceId);
-  runWithTraceContext({ traceId, requestId: id }, () => {
+  res.setHeader("traceparent", formatTraceparent(normalizeHexTraceId(traceId), spanId, parsedW3c?.sampled ?? true));
+  runWithTraceContext({ traceId, requestId: id, spanId, parentSpanId: parsedW3c?.parentSpanId }, () => {
     next();
   });
 };
+
+// server/app.ts
+init_observability();
 
 // server/api/middleware/authenticate.ts
 init_config();
@@ -494,7 +972,7 @@ var authenticate = (req, res, next) => {
 
 // server/api/middleware/requireActiveUser.ts
 function createRequireActiveUser(userRepository2) {
-  return async function requireActiveUser10(req, res, next) {
+  return async function requireActiveUser11(req, res, next) {
     try {
       const authReq = req;
       if (!authReq.user) {
@@ -732,8 +1210,8 @@ var TwoFactorAuth = class _TwoFactorAuth {
     this.updatedAt = updatedAt;
   }
   static create(userId, secret, recoveryCodes) {
-    const now8 = /* @__PURE__ */ new Date();
-    return new _TwoFactorAuth(userId, secret, false, recoveryCodes, now8, now8);
+    const now9 = /* @__PURE__ */ new Date();
+    return new _TwoFactorAuth(userId, secret, false, recoveryCodes, now9, now9);
   }
 };
 
@@ -1251,10 +1729,10 @@ var ProfileService = class _ProfileService {
         throw new BusinessException("Cannot purge account: you are the sole admin of this workspace. Promote another member first.");
       }
     }
-    const now8 = /* @__PURE__ */ new Date();
-    const purgeDueAt = new Date(now8.getTime() + 30 * 24 * 60 * 60 * 1e3);
+    const now9 = /* @__PURE__ */ new Date();
+    const purgeDueAt = new Date(now9.getTime() + 30 * 24 * 60 * 60 * 1e3);
     const compliance = this.activeComplianceRepository;
-    const softDeleted = compliance ? await compliance.softDeleteUser(userId, now8, purgeDueAt) : false;
+    const softDeleted = compliance ? await compliance.softDeleteUser(userId, now9, purgeDueAt) : false;
     if (!softDeleted) {
       user.isActive = false;
       await this.userRepository.save(user);
@@ -1298,6 +1776,7 @@ if (dbPath !== ":memory:") {
   db.pragma("journal_mode = WAL");
 }
 db.pragma("foreign_keys = ON");
+db.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
 
 // server/infrastructure/repositories/SqliteUserRepository.ts
 function toEntity(r) {
@@ -1445,12 +1924,12 @@ var PgUserRepository = class {
 };
 
 // server/infrastructure/repositories/SqliteTokenStore.ts
-import crypto2 from "crypto";
+import crypto3 from "crypto";
 function now() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
 function uid() {
-  return crypto2.randomUUID();
+  return crypto3.randomUUID();
 }
 var SqliteTokenStore = class {
   async createRefresh(input) {
@@ -1522,12 +2001,12 @@ var SqliteTokenStore = class {
 
 // server/infrastructure/repositories/PgTokenStore.ts
 init_pg();
-import crypto3 from "crypto";
+import crypto4 from "crypto";
 function now2() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
 function uid2() {
-  return crypto3.randomUUID();
+  return crypto4.randomUUID();
 }
 var PgTokenStore = class {
   constructor(db2) {
@@ -1993,7 +2472,7 @@ var PgPasskeyRepository = class {
 };
 
 // server/infrastructure/security/TotpService.ts
-import crypto4 from "crypto";
+import crypto5 from "crypto";
 var BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32Encode(buffer) {
   let bits = 0;
@@ -2032,7 +2511,7 @@ function base32Decode(input) {
 }
 var TotpService = class {
   generateSecret(byteLength = 20) {
-    const buffer = crypto4.randomBytes(byteLength);
+    const buffer = crypto5.randomBytes(byteLength);
     return base32Encode(buffer);
   }
   generateTotpUri(email, issuer, secret) {
@@ -2046,7 +2525,7 @@ var TotpService = class {
     const counter = Math.floor(timestamp / 1e3 / step);
     const timeBuffer = Buffer.alloc(8);
     timeBuffer.writeBigUInt64BE(BigInt(counter));
-    const hmac = crypto4.createHmac("sha1", secretBuffer).update(timeBuffer).digest();
+    const hmac = crypto5.createHmac("sha1", secretBuffer).update(timeBuffer).digest();
     const offset = (hmac[hmac.length - 1] ?? 0) & 15;
     const b0 = hmac[offset] ?? 0;
     const b1 = hmac[offset + 1] ?? 0;
@@ -2060,13 +2539,13 @@ var TotpService = class {
     if (!token || typeof token !== "string") return false;
     const cleanToken = token.trim();
     if (!/^\d{6}$/.test(cleanToken)) return false;
-    const now8 = Date.now();
+    const now9 = Date.now();
     const stepMs = 30 * 1e3;
     const tokenBuf = Buffer.from(cleanToken, "ascii");
     for (let i = -window; i <= window; i++) {
-      const expected = this.generateTotpCode(secret, now8 + i * stepMs);
+      const expected = this.generateTotpCode(secret, now9 + i * stepMs);
       const expectedBuf = Buffer.from(expected, "ascii");
-      if (tokenBuf.length === expectedBuf.length && crypto4.timingSafeEqual(tokenBuf, expectedBuf)) {
+      if (tokenBuf.length === expectedBuf.length && crypto5.timingSafeEqual(tokenBuf, expectedBuf)) {
         return true;
       }
     }
@@ -2076,8 +2555,8 @@ var TotpService = class {
     const plain = [];
     const hashed = [];
     for (let i = 0; i < count; i++) {
-      const part1 = crypto4.randomBytes(5).toString("hex").toUpperCase();
-      const part2 = crypto4.randomBytes(5).toString("hex").toUpperCase();
+      const part1 = crypto5.randomBytes(5).toString("hex").toUpperCase();
+      const part2 = crypto5.randomBytes(5).toString("hex").toUpperCase();
       const code = `${part1}-${part2}`;
       plain.push(code);
       const hash = this.hashRecoveryCode(code);
@@ -2087,7 +2566,7 @@ var TotpService = class {
   }
   hashRecoveryCode(code) {
     const normalized = code.replace(/[\s-]/g, "").toUpperCase();
-    return crypto4.createHash("sha256").update(normalized).digest("hex");
+    return crypto5.createHash("sha256").update(normalized).digest("hex");
   }
   verifyRecoveryCode(plain, hashedCodes) {
     if (!plain || typeof plain !== "string") {
@@ -2100,7 +2579,7 @@ var TotpService = class {
       if (!candidate) continue;
       try {
         const candBuf = Buffer.from(candidate, "hex");
-        if (candBuf.length === targetBuf.length && crypto4.timingSafeEqual(candBuf, targetBuf)) {
+        if (candBuf.length === targetBuf.length && crypto5.timingSafeEqual(candBuf, targetBuf)) {
           matchIndex = i;
         }
       } catch {
@@ -2138,7 +2617,7 @@ User.setDefaultHasher(defaultPasswordHasher);
 
 // server/infrastructure/security/JwtTokenService.ts
 init_config();
-import crypto5 from "crypto";
+import crypto6 from "crypto";
 import jwt2 from "jsonwebtoken";
 var JwtTokenService = class {
   constructor(secret = JWT_SECRET, accessTtl = ACCESS_TOKEN_TTL) {
@@ -2152,14 +2631,14 @@ var JwtTokenService = class {
     return jwt2.verify(token, this.secret);
   }
   generateRandomToken(bytes = 32) {
-    return crypto5.randomBytes(bytes).toString("base64url");
+    return crypto6.randomBytes(bytes).toString("base64url");
   }
   hashToken(token) {
-    return crypto5.createHash("sha256").update(token).digest("hex");
+    return crypto6.createHash("sha256").update(token).digest("hex");
   }
   slugify(name) {
     const base = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "workspace";
-    return `${base}-${crypto5.randomBytes(3).toString("hex")}`;
+    return `${base}-${crypto6.randomBytes(3).toString("hex")}`;
   }
 };
 var defaultTokenService = new JwtTokenService();
@@ -2367,15 +2846,16 @@ import fs2 from "fs";
 import path2 from "path";
 init_config();
 init_pg();
+init_observability();
 var AUDIT_LOG_PATH = path2.join(DATA_DIR || path2.join(process.cwd(), "data"), "audit.log");
 var isPostgresActive = Boolean(DATABASE_URL && DATABASE_URL.trim().length > 0);
 function audit(event, actorId, details = {}) {
   const orgId = typeof details.orgId === "string" ? details.orgId : null;
-  const now8 = /* @__PURE__ */ new Date();
+  const now9 = /* @__PURE__ */ new Date();
   const id = globalThis.crypto.randomUUID();
   const entry = {
     id,
-    timestamp: now8.toISOString(),
+    timestamp: now9.toISOString(),
     event,
     actorId,
     orgId,
@@ -2463,7 +2943,7 @@ var passkeyRepository = defaultAuthModule.passkeyRepository;
 init_config();
 
 // server/infrastructure/repositories/SqliteBillingRepository.ts
-import crypto6 from "crypto";
+import crypto7 from "crypto";
 function now3() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
@@ -2555,7 +3035,7 @@ var SqliteBillingRepository = class {
   }
   // -- metered usage tracking --
   async recordUsage(event) {
-    const id = crypto6.randomUUID();
+    const id = crypto7.randomUUID();
     const qty = event.quantity ?? 1;
     const ts = (event.timestamp ?? /* @__PURE__ */ new Date()).toISOString();
     const idem = event.idempotencyKey ?? null;
@@ -2601,7 +3081,7 @@ var SqliteBillingRepository = class {
 
 // server/infrastructure/repositories/PgBillingRepository.ts
 init_pg();
-import crypto7 from "crypto";
+import crypto8 from "crypto";
 function now4() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
@@ -2718,11 +3198,29 @@ var PgBillingRepository = class {
   }
   // -- metered usage tracking --
   async recordUsage(event) {
-    const id = crypto7.randomUUID();
+    const id = crypto8.randomUUID();
     const qty = event.quantity ?? 1;
     const ts = (event.timestamp ?? /* @__PURE__ */ new Date()).toISOString();
     const idem = event.idempotencyKey ?? null;
     if (idem) {
+      const inserted = await this.db.query(
+        `INSERT INTO usage_events (id, org_id, event_name, quantity, idempotency_key, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+         RETURNING *`,
+        [id, event.orgId, event.eventName, qty, idem, ts]
+      );
+      if (inserted.rows[0]) {
+        const r = inserted.rows[0];
+        return {
+          id: r.id,
+          orgId: r.org_id,
+          eventName: r.event_name,
+          quantity: Number(r.quantity),
+          idempotencyKey: r.idempotency_key,
+          timestamp: new Date(r.timestamp)
+        };
+      }
       const existing = await this.db.query(
         "SELECT * FROM usage_events WHERE org_id = $1 AND idempotency_key = $2",
         [event.orgId, idem]
@@ -3259,7 +3757,7 @@ var PgAuditLogRepository = class {
 };
 
 // server/domain/entities/WebhookEndpoint.ts
-import crypto8 from "crypto";
+import crypto9 from "crypto";
 var WebhookEndpoint = class _WebhookEndpoint {
   constructor(id, orgId, url, secret, description, events, isActive, createdAt, updatedAt) {
     this.id = id;
@@ -3273,20 +3771,20 @@ var WebhookEndpoint = class _WebhookEndpoint {
     this.updatedAt = updatedAt;
   }
   static generateSecret() {
-    return `whsec_${crypto8.randomBytes(24).toString("hex")}`;
+    return `whsec_${crypto9.randomBytes(24).toString("hex")}`;
   }
   static create(orgId, url, events = ["*"], description = null, secret) {
-    const now8 = /* @__PURE__ */ new Date();
+    const now9 = /* @__PURE__ */ new Date();
     return new _WebhookEndpoint(
-      crypto8.randomUUID(),
+      crypto9.randomUUID(),
       orgId,
       url,
       secret || _WebhookEndpoint.generateSecret(),
       description,
       events.length > 0 ? events : ["*"],
       true,
-      now8,
-      now8
+      now9,
+      now9
     );
   }
   matchesEvent(eventType) {
@@ -3303,7 +3801,7 @@ var WebhookEndpoint = class _WebhookEndpoint {
 };
 
 // server/domain/entities/WebhookDelivery.ts
-import crypto9 from "crypto";
+import crypto10 from "crypto";
 var WebhookDelivery = class _WebhookDelivery {
   constructor(id, endpointId, orgId, eventId, eventType, payload, requestHeaders, responseStatus = null, responseBody = null, error = null, durationMs = null, status = "pending", attempts = 1, deliveredAt = null, createdAt = /* @__PURE__ */ new Date()) {
     this.id = id;
@@ -3324,7 +3822,7 @@ var WebhookDelivery = class _WebhookDelivery {
   }
   static create(endpointId, orgId, eventType, payload, requestHeaders = {}, eventId = null) {
     return new _WebhookDelivery(
-      crypto9.randomUUID(),
+      crypto10.randomUUID(),
       endpointId,
       orgId,
       eventId,
@@ -3775,6 +4273,7 @@ var OutboxEvent = class _OutboxEvent {
 };
 
 // server/infrastructure/repositories/SqliteOutboxRepository.ts
+init_observability();
 function toEntity13(r) {
   return new OutboxEvent(
     r.id,
@@ -3790,6 +4289,14 @@ function toEntity13(r) {
   );
 }
 var SqliteOutboxRepository = class {
+  hasExtendedColumns() {
+    try {
+      const cols = db.prepare("PRAGMA table_info(outbox_events)").all();
+      return cols.some((c) => c.name === "locked_at") && cols.some((c) => c.name === "next_attempt_at");
+    } catch {
+      return false;
+    }
+  }
   async save(event) {
     db.prepare(
       `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, retry_count, last_error, created_at, published_at)
@@ -3810,30 +4317,69 @@ var SqliteOutboxRepository = class {
     );
   }
   async fetchPending(limit = 20) {
-    const rows = db.prepare("SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?").all(limit);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const rows = this.hasExtendedColumns() ? db.prepare(
+      "SELECT * FROM outbox_events WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at ASC LIMIT ?"
+    ).all(nowIso, limit) : db.prepare("SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?").all(limit);
     return rows.map(toEntity13);
   }
-  async markProcessing(id) {
-    const res = db.prepare("UPDATE outbox_events SET status = 'processing' WHERE id = ? AND status = 'pending'").run(id);
+  async markProcessing(id, workerId = "relay") {
+    const res = this.hasExtendedColumns() ? db.prepare(
+      "UPDATE outbox_events SET status = 'processing', locked_by = ?, locked_at = ? WHERE id = ? AND status = 'pending'"
+    ).run(workerId, (/* @__PURE__ */ new Date()).toISOString(), id) : db.prepare("UPDATE outbox_events SET status = 'processing' WHERE id = ? AND status = 'pending'").run(id);
     return res.changes > 0;
   }
   async markPublished(id) {
-    db.prepare(
-      "UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?"
-    ).run((/* @__PURE__ */ new Date()).toISOString(), id);
+    if (this.hasExtendedColumns()) {
+      db.prepare(
+        "UPDATE outbox_events SET status = 'published', published_at = ?, locked_by = NULL, locked_at = NULL WHERE id = ?"
+      ).run((/* @__PURE__ */ new Date()).toISOString(), id);
+    } else {
+      db.prepare(
+        "UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?"
+      ).run((/* @__PURE__ */ new Date()).toISOString(), id);
+    }
   }
-  async markFailed(id, error, maxRetries = 5) {
-    const row = db.prepare("SELECT retry_count FROM outbox_events WHERE id = ?").get(id);
-    const count = (row?.retry_count ?? 0) + 1;
-    const newStatus = count >= maxRetries ? "failed" : "pending";
-    db.prepare(
-      "UPDATE outbox_events SET status = ?, retry_count = ?, last_error = ? WHERE id = ?"
-    ).run(newStatus, count, error, id);
+  async markFailed(id, error, maxRetries = 5, nextAttemptAt) {
+    const safeError = String(redactPII(error)).slice(0, 1e3);
+    if (this.hasExtendedColumns()) {
+      const nextIso = (nextAttemptAt ?? new Date(Date.now() + 5e3)).toISOString();
+      db.prepare(
+        `UPDATE outbox_events
+         SET retry_count = retry_count + 1,
+             status = CASE WHEN retry_count + 1 >= ? THEN 'failed' ELSE 'pending' END,
+             last_error = ?,
+             next_attempt_at = ?,
+             locked_by = NULL,
+             locked_at = NULL
+         WHERE id = ?`
+      ).run(maxRetries, safeError, nextIso, id);
+    } else {
+      db.prepare(
+        `UPDATE outbox_events
+         SET retry_count = retry_count + 1,
+             status = CASE WHEN retry_count + 1 >= ? THEN 'failed' ELSE 'pending' END,
+             last_error = ?
+         WHERE id = ?`
+      ).run(maxRetries, safeError, id);
+    }
+  }
+  async reclaimStaleProcessing(staleBeforeIso) {
+    if (!this.hasExtendedColumns()) return 0;
+    const res = db.prepare(
+      "UPDATE outbox_events SET status = 'pending', locked_by = NULL, locked_at = NULL WHERE status = 'processing' AND locked_at IS NOT NULL AND locked_at < ?"
+    ).run(staleBeforeIso);
+    return res.changes;
+  }
+  async prunePublished(olderThanIso) {
+    const res = db.prepare("DELETE FROM outbox_events WHERE status = 'published' AND published_at IS NOT NULL AND published_at < ?").run(olderThanIso);
+    return res.changes;
   }
 };
 
 // server/infrastructure/repositories/PgOutboxRepository.ts
 init_pg();
+init_observability();
 function toEntity14(r) {
   return new OutboxEvent(
     r.id,
@@ -3877,39 +4423,57 @@ var PgOutboxRepository = class {
   }
   async fetchPending(limit = 20) {
     const res = await this.db.query(
-      "SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT $1",
-      [limit]
+      "SELECT * FROM outbox_events WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= $1) ORDER BY created_at ASC LIMIT $2",
+      [(/* @__PURE__ */ new Date()).toISOString(), limit]
     );
     return res.rows.map(toEntity14);
   }
-  async markProcessing(id) {
+  async markProcessing(id, workerId = "relay") {
     const res = await this.db.query(
-      "UPDATE outbox_events SET status = 'processing' WHERE id = $1 AND status = 'pending'",
-      [id]
+      "UPDATE outbox_events SET status = 'processing', locked_by = $1, locked_at = $2 WHERE id = $3 AND status = 'pending'",
+      [workerId, (/* @__PURE__ */ new Date()).toISOString(), id]
     );
     return (res.rowCount ?? 0) > 0;
   }
   async markPublished(id) {
     await this.db.query(
-      "UPDATE outbox_events SET status = 'published', published_at = $1 WHERE id = $2",
+      "UPDATE outbox_events SET status = 'published', published_at = $1, locked_by = NULL, locked_at = NULL WHERE id = $2",
       [(/* @__PURE__ */ new Date()).toISOString(), id]
     );
   }
-  async markFailed(id, error, maxRetries = 5) {
-    const res = await this.db.query(
-      "SELECT retry_count FROM outbox_events WHERE id = $1",
-      [id]
-    );
-    const count = (res.rows[0]?.retry_count ?? 0) + 1;
-    const newStatus = count >= maxRetries ? "failed" : "pending";
+  async markFailed(id, error, maxRetries = 5, nextAttemptAt) {
+    const safeError = String(redactPII(error)).slice(0, 1e3);
+    const nextIso = (nextAttemptAt ?? new Date(Date.now() + 5e3)).toISOString();
     await this.db.query(
-      "UPDATE outbox_events SET status = $1, retry_count = $2, last_error = $3 WHERE id = $4",
-      [newStatus, count, error, id]
+      `UPDATE outbox_events
+       SET retry_count = retry_count + 1,
+           status = CASE WHEN retry_count + 1 >= $1 THEN 'failed' ELSE 'pending' END,
+           last_error = $2,
+           next_attempt_at = $3,
+           locked_by = NULL,
+           locked_at = NULL
+       WHERE id = $4`,
+      [maxRetries, safeError, nextIso, id]
     );
+  }
+  async reclaimStaleProcessing(staleBeforeIso) {
+    const res = await this.db.query(
+      "UPDATE outbox_events SET status = 'pending', locked_by = NULL, locked_at = NULL WHERE status = 'processing' AND locked_at IS NOT NULL AND locked_at < $1",
+      [staleBeforeIso]
+    );
+    return res.rowCount ?? 0;
+  }
+  async prunePublished(olderThanIso) {
+    const res = await this.db.query(
+      "DELETE FROM outbox_events WHERE status = 'published' AND published_at IS NOT NULL AND published_at < $1",
+      [olderThanIso]
+    );
+    return res.rowCount ?? 0;
   }
 };
 
 // server/infrastructure/repositories/SqliteComplianceRepository.ts
+init_observability();
 var SqliteComplianceRepository = class {
   async collectUserExport(userId, orgId) {
     let org = null;
@@ -4011,6 +4575,7 @@ var SqliteComplianceRepository = class {
 
 // server/infrastructure/repositories/PgComplianceRepository.ts
 init_pg();
+init_observability();
 var PgComplianceRepository = class {
   async collectUserExport(userId, orgId) {
     let org = null;
@@ -4129,34 +4694,76 @@ var PgComplianceRepository = class {
 };
 
 // server/infrastructure/repositories/SqliteIdempotencyStore.ts
+function toRecord(row) {
+  return {
+    key: row.key,
+    orgId: row.org_id,
+    userId: row.user_id,
+    requestPath: row.request_path,
+    requestHash: row.request_hash,
+    responseStatus: row.response_status,
+    responseBody: row.response_body,
+    status: row.status ?? "completed",
+    createdAt: row.created_at,
+    expiresAt: row.expires_at
+  };
+}
 var SqliteIdempotencyStore = class {
   async get(key) {
     try {
       const row = db.prepare("SELECT * FROM idempotency_keys WHERE key = ?").get(key);
-      if (!row) return null;
-      return {
-        key: row.key,
-        orgId: row.org_id,
-        userId: row.user_id,
-        requestPath: row.request_path,
-        requestHash: row.request_hash,
-        responseStatus: row.response_status,
-        responseBody: row.response_body,
-        createdAt: row.created_at,
-        expiresAt: row.expires_at
-      };
+      return row ? toRecord(row) : null;
     } catch {
       return null;
+    }
+  }
+  async tryReserve(record) {
+    const nowIso = record.createdAt;
+    db.prepare("DELETE FROM idempotency_keys WHERE key = ? AND expires_at <= ? AND (org_id = ? OR org_id IS NULL)").run(record.key, nowIso, record.orgId);
+    const res = db.prepare(
+      `INSERT OR IGNORE INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, 0, '', 'in_progress', ?, ?)`
+    ).run(
+      record.key,
+      record.orgId,
+      record.userId,
+      record.requestPath,
+      record.requestHash,
+      record.createdAt,
+      record.expiresAt
+    );
+    if (res.changes === 1) {
+      return { outcome: "acquired" };
+    }
+    const existing = await this.get(record.key);
+    if (existing) {
+      return { outcome: "existing", record: existing };
+    }
+    return { outcome: "acquired" };
+  }
+  async release(key) {
+    try {
+      db.prepare("DELETE FROM idempotency_keys WHERE key = ? AND status = 'in_progress'").run(key);
+    } catch {
+    }
+  }
+  async pruneExpired(nowIso = (/* @__PURE__ */ new Date()).toISOString()) {
+    try {
+      const res = db.prepare("DELETE FROM idempotency_keys WHERE expires_at <= ?").run(nowIso);
+      return res.changes;
+    } catch {
+      return 0;
     }
   }
   async upsert(record) {
     try {
       db.prepare(
-        `INSERT INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET
            response_status = excluded.response_status,
            response_body = excluded.response_body,
+           status = excluded.status,
            expires_at = excluded.expires_at`
       ).run(
         record.key,
@@ -4166,6 +4773,7 @@ var SqliteIdempotencyStore = class {
         record.requestHash,
         record.responseStatus,
         record.responseBody,
+        record.status ?? "completed",
         record.createdAt,
         record.expiresAt
       );
@@ -4176,6 +4784,20 @@ var SqliteIdempotencyStore = class {
 
 // server/infrastructure/repositories/PgIdempotencyStore.ts
 init_pg();
+function toRecord2(row) {
+  return {
+    key: row.key,
+    orgId: row.org_id,
+    userId: row.user_id,
+    requestPath: row.request_path,
+    requestHash: row.request_hash,
+    responseStatus: row.response_status,
+    responseBody: row.response_body,
+    status: row.status ?? "completed",
+    createdAt: row.created_at,
+    expiresAt: row.expires_at
+  };
+}
 var PgIdempotencyStore = class {
   async get(key) {
     try {
@@ -4184,30 +4806,62 @@ var PgIdempotencyStore = class {
         [key]
       );
       const row = result.rows[0];
-      if (!row) return null;
-      return {
-        key: row.key,
-        orgId: row.org_id,
-        userId: row.user_id,
-        requestPath: row.request_path,
-        requestHash: row.request_hash,
-        responseStatus: row.response_status,
-        responseBody: row.response_body,
-        createdAt: row.created_at,
-        expiresAt: row.expires_at
-      };
+      return row ? toRecord2(row) : null;
     } catch {
       return null;
+    }
+  }
+  async tryReserve(record) {
+    await pgExecutor.query(
+      "DELETE FROM idempotency_keys WHERE key = $1 AND expires_at <= $2 AND (org_id = $3 OR org_id IS NULL)",
+      [record.key, record.createdAt, record.orgId]
+    );
+    const res = await pgExecutor.query(
+      `INSERT INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, status, created_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, 0, '', 'in_progress', $6, $7)
+       ON CONFLICT(key) DO NOTHING`,
+      [
+        record.key,
+        record.orgId,
+        record.userId,
+        record.requestPath,
+        record.requestHash,
+        record.createdAt,
+        record.expiresAt
+      ]
+    );
+    if ((res.rowCount ?? 0) === 1) {
+      return { outcome: "acquired" };
+    }
+    const existing = await this.get(record.key);
+    if (existing) {
+      return { outcome: "existing", record: existing };
+    }
+    return { outcome: "acquired" };
+  }
+  async release(key) {
+    try {
+      await pgExecutor.query("DELETE FROM idempotency_keys WHERE key = $1 AND status = 'in_progress'", [key]);
+    } catch {
+    }
+  }
+  async pruneExpired(nowIso = (/* @__PURE__ */ new Date()).toISOString()) {
+    try {
+      const res = await pgExecutor.query("DELETE FROM idempotency_keys WHERE expires_at <= $1", [nowIso]);
+      return res.rowCount ?? 0;
+    } catch {
+      return 0;
     }
   }
   async upsert(record) {
     try {
       await pgExecutor.query(
-        `INSERT INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, created_at, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO idempotency_keys (key, org_id, user_id, request_path, request_hash, response_status, response_body, status, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT(key) DO UPDATE SET
            response_status = EXCLUDED.response_status,
            response_body = EXCLUDED.response_body,
+           status = EXCLUDED.status,
            expires_at = EXCLUDED.expires_at`,
         [
           record.key,
@@ -4217,6 +4871,7 @@ var PgIdempotencyStore = class {
           record.requestHash,
           record.responseStatus,
           record.responseBody,
+          record.status ?? "completed",
           record.createdAt,
           record.expiresAt
         ]
@@ -4226,14 +4881,162 @@ var PgIdempotencyStore = class {
   }
 };
 
+// server/infrastructure/db/unitOfWork.ts
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
+init_pg();
+init_observability();
+function isRetryableDbError(err) {
+  if (!err || typeof err !== "object") return false;
+  const e = err;
+  if (e.code === "40P01" || e.code === "40001" || e.code === "SQLITE_BUSY" || e.code === "SQLITE_LOCKED") {
+    return true;
+  }
+  const msg = (e.message || "").toLowerCase();
+  return msg.includes("deadlock detected") || msg.includes("database is locked") || msg.includes("could not serialize access");
+}
+function jitterDelayMs(attempt, baseMs = 25, maxMs = 500) {
+  const exp = Math.min(maxMs, baseMs * Math.pow(2, attempt));
+  return Math.floor(exp * (0.5 + Math.random() * 0.5));
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+var sqliteTxDepth = new AsyncLocalStorage3();
+var SqliteUnitOfWork = class {
+  constructor(sqliteDb = db, maxRetries = 3) {
+    this.sqliteDb = sqliteDb;
+    this.maxRetries = maxRetries;
+    this.queueTail = Promise.resolve();
+    this.savepointSeq = 0;
+  }
+  async run(work) {
+    const currentDepth = sqliteTxDepth.getStore() ?? 0;
+    if (currentDepth > 0) {
+      const sp = `sp_${++this.savepointSeq}`;
+      this.sqliteDb.exec(`SAVEPOINT ${sp}`);
+      try {
+        const result = await sqliteTxDepth.run(currentDepth + 1, work);
+        this.sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+        return result;
+      } catch (err) {
+        try {
+          this.sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+          this.sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+        } catch {
+        }
+        throw err;
+      }
+    }
+    let releaseGate;
+    const prev = this.queueTail;
+    this.queueTail = new Promise((resolve) => {
+      releaseGate = resolve;
+    });
+    await prev;
+    try {
+      for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+        let started = false;
+        try {
+          this.sqliteDb.exec("BEGIN IMMEDIATE");
+          started = true;
+          const result = await sqliteTxDepth.run(1, work);
+          this.sqliteDb.exec("COMMIT");
+          return result;
+        } catch (err) {
+          if (started) {
+            try {
+              this.sqliteDb.exec("ROLLBACK");
+            } catch {
+            }
+          }
+          if (isRetryableDbError(err) && attempt < this.maxRetries) {
+            const delay = jitterDelayMs(attempt);
+            logger.warn("[uow:sqlite] retrying after transient lock/busy error", {
+              attempt: attempt + 1,
+              delayMs: delay,
+              error: err.message
+            });
+            await sleep(delay);
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw new Error("Unreachable UnitOfWork retry loop exit");
+    } finally {
+      releaseGate();
+    }
+  }
+};
+var PgUnitOfWork = class {
+  constructor(poolFactory = getPgPool, maxRetries = 3) {
+    this.poolFactory = poolFactory;
+    this.maxRetries = maxRetries;
+    this.savepointSeq = 0;
+  }
+  async run(work) {
+    const existingClient = getActivePgClient();
+    if (existingClient) {
+      const sp = `sp_${++this.savepointSeq}`;
+      await existingClient.query(`SAVEPOINT ${sp}`);
+      try {
+        const result = await work();
+        await existingClient.query(`RELEASE SAVEPOINT ${sp}`);
+        return result;
+      } catch (err) {
+        await existingClient.query(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {
+        });
+        await existingClient.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {
+        });
+        throw err;
+      }
+    }
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const client2 = await this.poolFactory().connect();
+      let started = false;
+      try {
+        await client2.query("BEGIN");
+        started = true;
+        const result = await runWithPgClient(client2, work);
+        await client2.query("COMMIT");
+        return result;
+      } catch (err) {
+        if (started) {
+          await client2.query("ROLLBACK").catch(() => {
+          });
+        }
+        if (isRetryableDbError(err) && attempt < this.maxRetries) {
+          const delay = jitterDelayMs(attempt);
+          logger.warn("[uow:pg] retrying after deadlock/serialization failure", {
+            attempt: attempt + 1,
+            delayMs: delay,
+            code: err.code,
+            error: err.message
+          });
+          await sleep(delay);
+          continue;
+        }
+        throw err;
+      } finally {
+        client2.release();
+      }
+    }
+    throw new Error("Unreachable PgUnitOfWork retry loop exit");
+  }
+};
+
 // server/infrastructure/outbox/OutboxRelay.ts
+init_observability();
+init_telemetry();
+import crypto11 from "crypto";
 var OutboxRelay = class {
-  constructor(outboxRepository2, pollIntervalMs = 5e3) {
+  constructor(outboxRepository2, pollIntervalMs = 5e3, workerId) {
     this.outboxRepository = outboxRepository2;
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
     this.running = false;
     this.handlers = /* @__PURE__ */ new Map();
+    this.workerId = workerId ?? `outbox-${process.pid}-${crypto11.randomUUID().slice(0, 8)}`;
   }
   subscribe(eventType, handler2) {
     const list = this.handlers.get(eventType) || [];
@@ -4245,30 +5048,59 @@ var OutboxRelay = class {
     this.running = true;
     let processed = 0;
     try {
+      if (this.outboxRepository.reclaimStaleProcessing) {
+        const staleBefore = new Date(Date.now() - 10 * 6e4).toISOString();
+        const reclaimed = await this.outboxRepository.reclaimStaleProcessing(staleBefore).catch(() => 0);
+        if (reclaimed > 0) {
+          logger.warn("[outbox] reclaimed stale processing events", { count: reclaimed });
+        }
+      }
       const pending = await this.outboxRepository.fetchPending(limit);
       for (const event of pending) {
-        const acquired = await this.outboxRepository.markProcessing(event.id);
+        const acquired = await this.outboxRepository.markProcessing(event.id, this.workerId);
         if (!acquired) continue;
-        try {
-          const listeners = [];
-          for (const [pattern, handlers] of this.handlers.entries()) {
-            if (pattern === "*" || pattern === event.eventType || pattern.endsWith(".*") && event.eventType.startsWith(pattern.slice(0, -1))) {
-              listeners.push(...handlers);
-            }
-          }
-          for (const handler2 of listeners) {
-            await handler2(event);
-          }
-          await this.outboxRepository.markPublished(event.id);
-          processed++;
-        } catch (err) {
-          logger.error("[outbox] dispatch failed", {
-            id: event.id,
-            eventType: event.eventType,
-            error: err.message
-          });
-          await this.outboxRepository.markFailed(event.id, err.message ?? "Unknown error");
-        }
+        const traceId = typeof event.payload?._traceId === "string" && event.payload._traceId ? event.payload._traceId : `outbox-${event.id}`;
+        await runWithTraceContext({ traceId, requestId: traceId }, async () => {
+          await startSpan(
+            `outbox.dispatch.${event.eventType}`,
+            async (span) => {
+              span.setAttribute("outbox.id", event.id);
+              span.setAttribute("outbox.event_type", event.eventType);
+              try {
+                const listeners = [];
+                for (const [pattern, handlers] of this.handlers.entries()) {
+                  if (pattern === "*" || pattern === event.eventType || pattern.endsWith(".*") && event.eventType.startsWith(pattern.slice(0, -1))) {
+                    listeners.push(...handlers);
+                  }
+                }
+                for (const handler2 of listeners) {
+                  await handler2(event);
+                }
+                await this.outboxRepository.markPublished(event.id);
+                processed++;
+              } catch (err) {
+                const nextRetryAttempt = event.retryCount + 1;
+                const baseDelayMs = Math.min(2 ** nextRetryAttempt * 2e3, 15 * 6e4);
+                const jitteredDelayMs = Math.round(baseDelayMs * (0.5 + Math.random()));
+                const nextAttemptAt = new Date(Date.now() + jitteredDelayMs);
+                logger.error("[outbox] dispatch failed", {
+                  id: event.id,
+                  eventType: event.eventType,
+                  retryCount: nextRetryAttempt,
+                  nextAttemptAt: nextAttemptAt.toISOString(),
+                  error: err.message
+                });
+                await this.outboxRepository.markFailed(event.id, err.message ?? "Unknown error", 5, nextAttemptAt);
+              }
+            },
+            { "outbox.event_type": event.eventType }
+          );
+        });
+      }
+      if (this.outboxRepository.prunePublished) {
+        const cutoff = new Date(Date.now() - 7 * 24 * 36e5).toISOString();
+        await this.outboxRepository.prunePublished(cutoff).catch(() => {
+        });
       }
     } finally {
       this.running = false;
@@ -4293,23 +5125,30 @@ var OutboxRelay = class {
 };
 
 // server/infrastructure/mailer.ts
+init_observability();
+init_config();
 import fs3 from "fs";
 import path3 from "path";
 import { Resend } from "resend";
-init_config();
+init_telemetry();
+var resendCircuit = getOrCreateCircuitBreaker("resend", {
+  failureThreshold: 5,
+  resetTimeoutMs: 3e4
+});
 var LogMailer = class {
   async send(email) {
     const dir = path3.join(DATA_DIR || path3.join(process.cwd(), "data"), "outbox");
-    fs3.mkdirSync(dir, { recursive: true });
+    await fs3.promises.mkdir(dir, { recursive: true });
     const file = path3.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2)}.eml`);
-    fs3.writeFileSync(
+    await fs3.promises.writeFile(
       file,
       `To: ${email.to}
 Subject: ${email.subject}
 Date: ${(/* @__PURE__ */ new Date()).toUTCString()}
 
 ${email.text}
-`
+`,
+      "utf8"
     );
     logger.info("[mail] queued to outbox", { to: email.to, subject: email.subject, file });
   }
@@ -4323,18 +5162,26 @@ var ResendMailer = class {
     this.from = from;
   }
   async send(email) {
-    const { data, error } = await this.resend.emails.send({
-      from: this.from,
-      to: email.to,
-      subject: email.subject,
-      text: email.text,
-      html: email.html
-    });
-    if (error) {
-      logger.error("[mail] resend send failed", { error: error.message, to: email.to });
-      throw new Error(`Resend email delivery failed: ${error.message}`);
-    }
-    logger.info("[mail] sent via resend", { id: data?.id, to: email.to, subject: email.subject });
+    await startSpan(
+      "mail.resend.send",
+      async () => {
+        await resendCircuit.execute(async () => {
+          const { data, error } = await this.resend.emails.send({
+            from: this.from,
+            to: email.to,
+            subject: email.subject,
+            text: email.text,
+            html: email.html
+          });
+          if (error) {
+            logger.error("[mail] resend send failed", { error: error.message, to: email.to });
+            throw new Error(`Resend email delivery failed: ${error.message}`);
+          }
+          logger.info("[mail] sent via resend", { id: data?.id, to: email.to, subject: email.subject });
+        });
+      },
+      { "peer.service": "resend" }
+    );
   }
 };
 function createMailer() {
@@ -4345,10 +5192,11 @@ function createMailer() {
 }
 
 // server/infrastructure/storage.ts
+init_observability();
+init_config();
 import fs4 from "fs";
 import path4 from "path";
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
-init_config();
 var LocalStorage = class {
   constructor(baseDir = path4.resolve(DATA_DIR || path4.resolve(process.cwd(), "data"), "uploads"), appUrl = APP_URL) {
     this.baseDir = baseDir;
@@ -4445,19 +5293,206 @@ function createStorage() {
   return new LocalStorage();
 }
 
+// server/infrastructure/cache.ts
+init_redis();
+init_observability();
+var InMemoryCache = class {
+  constructor(maxEntries = 2e3) {
+    this.maxEntries = maxEntries;
+    this.store = /* @__PURE__ */ new Map();
+    this.inFlight = /* @__PURE__ */ new Map();
+    this.hits = 0;
+    this.misses = 0;
+  }
+  async get(key) {
+    const entry = this.store.get(key);
+    if (!entry) {
+      this.misses += 1;
+      return null;
+    }
+    if (Date.now() >= entry.expiresAt) {
+      this.store.delete(key);
+      this.misses += 1;
+      return null;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    this.hits += 1;
+    return JSON.parse(entry.serialized);
+  }
+  async set(key, value, ttlSeconds) {
+    if (ttlSeconds <= 0) return;
+    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== void 0) this.store.delete(oldestKey);
+    }
+    this.store.set(key, {
+      serialized: JSON.stringify(value),
+      expiresAt: Date.now() + ttlSeconds * 1e3
+    });
+  }
+  async del(key) {
+    this.store.delete(key);
+  }
+  async getOrSet(key, ttlSeconds, loader) {
+    const cached = await this.get(key);
+    if (cached !== null) return cached;
+    const existingFlight = this.inFlight.get(key);
+    if (existingFlight) return existingFlight;
+    const promise = (async () => {
+      try {
+        const fresh = await loader();
+        await this.set(key, fresh, ttlSeconds);
+        return fresh;
+      } finally {
+        this.inFlight.delete(key);
+      }
+    })();
+    this.inFlight.set(key, promise);
+    return promise;
+  }
+  async invalidatePrefix(prefix) {
+    for (const k of this.store.keys()) {
+      if (k.startsWith(prefix)) this.store.delete(k);
+    }
+  }
+  getStats() {
+    const total = this.hits + this.misses;
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      hitRate: total > 0 ? Number((this.hits / total).toFixed(4)) : 0
+    };
+  }
+  clear() {
+    this.store.clear();
+    this.inFlight.clear();
+    this.hits = 0;
+    this.misses = 0;
+  }
+};
+var RedisCache = class {
+  constructor() {
+    this.inFlight = /* @__PURE__ */ new Map();
+    this.prefix = "cache:";
+    this.hits = 0;
+    this.misses = 0;
+  }
+  async get(key) {
+    const redis = getRedisClient();
+    if (!redis) {
+      this.misses += 1;
+      return null;
+    }
+    try {
+      const raw = await redis.get(this.prefix + key);
+      if (raw === null) {
+        this.misses += 1;
+        return null;
+      }
+      this.hits += 1;
+      return JSON.parse(raw);
+    } catch (err) {
+      logger.warn("[cache:redis] get failed (fail-soft)", { error: err.message });
+      this.misses += 1;
+      return null;
+    }
+  }
+  async set(key, value, ttlSeconds) {
+    if (ttlSeconds <= 0) return;
+    const redis = getRedisClient();
+    if (!redis) return;
+    try {
+      await redis.set(this.prefix + key, JSON.stringify(value), "EX", Math.ceil(ttlSeconds));
+    } catch (err) {
+      logger.warn("[cache:redis] set failed (fail-soft)", { error: err.message });
+    }
+  }
+  async del(key) {
+    const redis = getRedisClient();
+    if (!redis) return;
+    try {
+      await redis.del(this.prefix + key);
+    } catch (err) {
+      logger.warn("[cache:redis] del failed (fail-soft)", { error: err.message });
+    }
+  }
+  async getOrSet(key, ttlSeconds, loader) {
+    const cached = await this.get(key);
+    if (cached !== null) return cached;
+    const existingFlight = this.inFlight.get(key);
+    if (existingFlight) return existingFlight;
+    const promise = (async () => {
+      try {
+        const fresh = await loader();
+        await this.set(key, fresh, ttlSeconds);
+        return fresh;
+      } finally {
+        this.inFlight.delete(key);
+      }
+    })();
+    this.inFlight.set(key, promise);
+    return promise;
+  }
+  async invalidatePrefix(prefix) {
+    const redis = getRedisClient();
+    if (!redis) return;
+    try {
+      let cursor = "0";
+      const pattern = `${this.prefix}${prefix}*`;
+      do {
+        const [nextCursor, keys] = await redis.scan(cursor, "MATCH", pattern, "COUNT", 100);
+        cursor = nextCursor;
+        if (keys.length > 0) {
+          await redis.del(...keys);
+        }
+      } while (cursor !== "0");
+    } catch (err) {
+      logger.warn("[cache:redis] invalidatePrefix failed", { error: err.message });
+    }
+  }
+  getStats() {
+    const total = this.hits + this.misses;
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      hitRate: total > 0 ? Number((this.hits / total).toFixed(4)) : 0
+    };
+  }
+};
+function createCache() {
+  return getRedisClient() ? new RedisCache() : new InMemoryCache();
+}
+
 // server/infrastructure/queue.ts
-import crypto10 from "crypto";
+import crypto12 from "crypto";
+init_observability();
+init_telemetry();
 init_config();
 function now5() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
+function computeRetryDelayMs(attempt, retryAfterSec) {
+  if (retryAfterSec && Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+    return Math.min(retryAfterSec * 1e3, 60 * 6e4);
+  }
+  const baseMs = Math.min(2 ** attempt, 60) * 6e4;
+  return Math.max(1e3, Math.round(baseMs * (0.5 + Math.random())));
+}
+function sanitizeJobError(err) {
+  const raw = err instanceof Error ? err.message : String(err ?? "Unknown error");
+  return String(redactPII(raw)).slice(0, 1e3);
+}
 var JobQueue = class {
-  constructor(mailer2, handlers = {}, workerId) {
+  constructor(mailer2, handlers = {}, workerId, limits) {
     this.mailer = mailer2;
     this.handlers = handlers;
     this.timer = null;
     this.running = false;
-    this.workerId = workerId ?? `worker-${process.pid}-${crypto10.randomUUID().slice(0, 8)}`;
+    this.workerId = workerId ?? `worker-${process.pid}-${crypto12.randomUUID().slice(0, 8)}`;
+    this.maxDepth = limits?.maxDepth ?? QUEUE_MAX_DEPTH;
+    this.maxOrgDepth = limits?.maxOrgDepth ?? QUEUE_MAX_ORG_DEPTH;
+    this.concurrency = Math.max(1, limits?.concurrency ?? QUEUE_WORKER_CONCURRENCY);
     this.handlers["email.send"] ??= async (p) => {
       await this.mailer.send(p);
     };
@@ -4474,11 +5509,7 @@ var JobQueue = class {
         subject = "Workspace Suspended: Grace Period Expired";
         text = `Your 7-day grace period has expired and paid workspace access has been suspended. Please update your payment method to restore access: ${APP_URL}/billing`;
       }
-      await this.mailer.send({
-        to: p.email,
-        subject,
-        text
-      });
+      await this.mailer.send({ to: p.email, subject, text });
     };
     this.handlers["user.purge"] ??= async (p) => {
       hardPurgeUser(p.userId);
@@ -4487,21 +5518,58 @@ var JobQueue = class {
   register(type, handler2) {
     this.handlers[type] = handler2;
   }
+  hasExtendedColumns() {
+    try {
+      const cols = db.prepare("PRAGMA table_info(jobs)").all();
+      return cols.some((c) => c.name === "org_id") && cols.some((c) => c.name === "expires_at");
+    } catch {
+      return false;
+    }
+  }
   async enqueue(type, payload, opts = {}) {
+    const orgId = opts.orgId ?? (typeof payload.orgId === "string" ? payload.orgId : null);
+    const totalPending = this.pendingCount();
+    if (totalPending >= this.maxDepth) {
+      logger.warn("[jobs] backpressure rejected enqueue (global cap reached)", {
+        type,
+        totalPending,
+        maxDepth: this.maxDepth
+      });
+      throw new QueueBackpressureError("Job queue is saturated; please retry shortly.", 503, 15);
+    }
+    const extended = this.hasExtendedColumns();
+    if (extended && orgId) {
+      const orgRow = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE org_id = ? AND status IN ('queued','running')").get(orgId);
+      if (orgRow.n >= this.maxOrgDepth) {
+        logger.warn("[jobs] backpressure rejected enqueue (tenant cap reached)", {
+          type,
+          orgId,
+          orgPending: orgRow.n,
+          maxOrgDepth: this.maxOrgDepth
+        });
+        throw new QueueBackpressureError("Workspace job queue quota exceeded; please retry shortly.", 429, 10);
+      }
+    }
     const at = (opts.runAt ?? /* @__PURE__ */ new Date()).toISOString();
+    const expiresAt = opts.deadlineMs ? new Date(Date.now() + opts.deadlineMs).toISOString() : null;
     const activeCtx = getTraceContext();
-    const traceId = payload._traceId || activeCtx?.traceId || crypto10.randomUUID();
+    const traceId = payload._traceId || activeCtx?.traceId || crypto12.randomUUID().replace(/-/g, "");
     const payloadWithTrace = { ...payload, _traceId: traceId };
-    const res = db.prepare(
-      "INSERT INTO jobs (type, payload, status, run_at, attempts, max_attempts, last_error, locked_by, locked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, NULL, NULL, NULL, ?, ?)"
-    ).run(type, JSON.stringify(payloadWithTrace), "queued", at, opts.maxAttempts ?? 5, now5(), now5());
-    logger.debug("[jobs] enqueued", { type, id: res.lastInsertRowid, traceId });
+    let res;
+    if (extended) {
+      res = db.prepare(
+        "INSERT INTO jobs (type, payload, status, org_id, run_at, expires_at, attempts, max_attempts, last_error, locked_by, locked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, NULL, ?, ?)"
+      ).run(type, JSON.stringify(payloadWithTrace), "queued", orgId, at, expiresAt, opts.maxAttempts ?? 5, now5(), now5());
+    } else {
+      res = db.prepare(
+        "INSERT INTO jobs (type, payload, status, run_at, attempts, max_attempts, last_error, locked_by, locked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, NULL, NULL, NULL, ?, ?)"
+      ).run(type, JSON.stringify(payloadWithTrace), "queued", at, opts.maxAttempts ?? 5, now5(), now5());
+    }
+    logger.debug("[jobs] enqueued", { type, id: res.lastInsertRowid, orgId, traceId });
     return Number(res.lastInsertRowid);
   }
   /**
    * Atomically claims the next due job for this worker instance.
-   * Uses atomic UPDATE ... WHERE status='queued' AND (locked_by IS NULL) RETURNING *
-   * to guarantee no double-execution across multiple instances.
    */
   claimNextJob() {
     const currentTime = now5();
@@ -4522,7 +5590,78 @@ var JobQueue = class {
     `);
     return claimStmt.get(this.workerId, currentTime, currentTime, currentTime);
   }
-  /** Process all due jobs once. Public so tests/cron can drive it manually. */
+  async executeJob(job) {
+    if (job.expires_at && new Date(job.expires_at).getTime() <= Date.now()) {
+      db.prepare(
+        "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, last_error = ?, updated_at = ? WHERE id = ? AND locked_by = ?"
+      ).run("Job exceeded overall deadline (expires_at)", now5(), job.id, this.workerId);
+      logger.error("[jobs] dead (deadline exceeded)", { id: job.id, type: job.type });
+      return false;
+    }
+    const handler2 = this.handlers[job.type];
+    if (!handler2) {
+      db.prepare(
+        "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, last_error = ?, updated_at = ? WHERE id = ? AND locked_by = ?"
+      ).run(`no handler for type "${job.type}"`, now5(), job.id, this.workerId);
+      return false;
+    }
+    const rawPayload = JSON.parse(job.payload);
+    const traceId = rawPayload && typeof rawPayload === "object" && rawPayload._traceId ? String(rawPayload._traceId) : `job-${job.id}`;
+    let completed = false;
+    await runWithTraceContext({ traceId, requestId: traceId }, async () => {
+      await startSpan(
+        `job.execute.${job.type}`,
+        async (span) => {
+          span.setAttribute("job.id", job.id);
+          span.setAttribute("job.type", job.type);
+          span.setAttribute("job.attempt", job.attempts + 1);
+          try {
+            await handler2(rawPayload);
+            const res = db.prepare("UPDATE jobs SET status = 'done', locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ? AND locked_by = ?").run(now5(), job.id, this.workerId);
+            if (res.changes === 0) {
+              logger.warn("[jobs] lease lost before completion fence", { id: job.id, workerId: this.workerId });
+            } else {
+              completed = true;
+            }
+          } catch (err) {
+            const jobErr = err;
+            const attempts = job.attempts + 1;
+            const safeError = sanitizeJobError(err);
+            const deadlineExceeded = Boolean(job.expires_at && new Date(job.expires_at).getTime() <= Date.now());
+            const shouldParkDead = Boolean(jobErr?.nonRetryable) || deadlineExceeded || attempts >= job.max_attempts;
+            if (shouldParkDead) {
+              db.prepare(
+                "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, attempts = ?, last_error = ?, updated_at = ? WHERE id = ? AND locked_by = ?"
+              ).run(attempts, safeError, now5(), job.id, this.workerId);
+              logger.error("[jobs] dead", {
+                id: job.id,
+                type: job.type,
+                traceId,
+                nonRetryable: Boolean(jobErr?.nonRetryable),
+                error: safeError
+              });
+            } else {
+              const delayMs = computeRetryDelayMs(attempts, jobErr?.retryAfterSec);
+              const nextRun = new Date(Date.now() + delayMs).toISOString();
+              db.prepare(
+                "UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL, attempts = ?, run_at = ?, last_error = ?, updated_at = ? WHERE id = ? AND locked_by = ?"
+              ).run(attempts, nextRun, safeError, now5(), job.id, this.workerId);
+              logger.warn("[jobs] retry scheduled", {
+                id: job.id,
+                type: job.type,
+                attempt: attempts,
+                delayMs,
+                traceId
+              });
+            }
+          }
+        },
+        { "job.type": job.type }
+      );
+    });
+    return completed;
+  }
+  /** Process due jobs with bounded concurrency. Public so tests/cron can drive it manually. */
   async processDue(batchLimit = 20) {
     if (this.running) return 0;
     this.running = true;
@@ -4531,40 +5670,21 @@ var JobQueue = class {
       db.prepare(
         "UPDATE jobs SET status = 'queued', attempts = attempts + 1, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE status = 'running' AND (updated_at < ? OR locked_at < ?)"
       ).run(now5(), zombieCutoff, zombieCutoff);
-      let done = 0;
+      const claimed = [];
       for (let i = 0; i < batchLimit; i++) {
         const job = this.claimNextJob();
         if (!job) break;
-        const handler2 = this.handlers[job.type];
-        if (!handler2) {
-          db.prepare("UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, last_error = ?, updated_at = ? WHERE id = ?").run(`no handler for type "${job.type}"`, now5(), job.id);
-          continue;
-        }
-        const rawPayload = JSON.parse(job.payload);
-        const traceId = rawPayload && typeof rawPayload === "object" && rawPayload._traceId ? String(rawPayload._traceId) : `job-${job.id}`;
-        await runWithTraceContext({ traceId, requestId: traceId }, async () => {
-          try {
-            await handler2(rawPayload);
-            db.prepare("UPDATE jobs SET status = 'done', locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ?").run(now5(), job.id);
-            done += 1;
-          } catch (err) {
-            const attempts = job.attempts + 1;
-            const backoffMin = Math.min(2 ** attempts, 60);
-            const nextRun = new Date(Date.now() + backoffMin * 6e4).toISOString();
-            if (attempts >= job.max_attempts) {
-              db.prepare(
-                "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?"
-              ).run(attempts, err.message, now5(), job.id);
-              logger.error("[jobs] dead", { id: job.id, type: job.type, traceId, error: err.message });
-            } else {
-              db.prepare(
-                "UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL, attempts = ?, run_at = ?, last_error = ?, updated_at = ? WHERE id = ?"
-              ).run(attempts, nextRun, err.message, now5(), job.id);
-              logger.warn("[jobs] retry scheduled", { id: job.id, type: job.type, attempt: attempts, traceId });
-            }
-          }
-        });
+        claimed.push(job);
       }
+      if (claimed.length === 0) {
+        db.prepare("DELETE FROM jobs WHERE status = 'done' AND updated_at < ?").run(new Date(Date.now() - 7 * 24 * 36e5).toISOString());
+        return 0;
+      }
+      const semaphore = new Semaphore(this.concurrency);
+      const results = await Promise.all(
+        claimed.map((job) => semaphore.run(() => this.executeJob(job)))
+      );
+      const done = results.filter(Boolean).length;
       db.prepare("DELETE FROM jobs WHERE status = 'done' AND updated_at < ?").run(new Date(Date.now() - 7 * 24 * 36e5).toISOString());
       return done;
     } finally {
@@ -4577,7 +5697,7 @@ var JobQueue = class {
       void this.processDue().catch((e) => logger.error("[jobs] worker tick failed", { error: e.message }));
     }, intervalMs);
     this.timer.unref?.();
-    logger.info("[jobs] worker started", { workerId: this.workerId, intervalMs });
+    logger.info("[jobs] worker started", { workerId: this.workerId, intervalMs, concurrency: this.concurrency });
   }
   stopWorker() {
     if (this.timer) clearInterval(this.timer);
@@ -4586,6 +5706,42 @@ var JobQueue = class {
   pendingCount() {
     const r = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')").get();
     return r.n;
+  }
+  getStats() {
+    const rows = db.prepare("SELECT status, COUNT(*) AS n FROM jobs WHERE status IN ('queued','running','dead') GROUP BY status").all();
+    const map = new Map(rows.map((r) => [r.status, r.n]));
+    const oldest = db.prepare("SELECT MIN(created_at) AS ts FROM jobs WHERE status = 'queued'").get();
+    const oldestQueuedAgeMs = oldest?.ts ? Math.max(0, Date.now() - new Date(oldest.ts).getTime()) : 0;
+    return {
+      pending: map.get("queued") ?? 0,
+      running: map.get("running") ?? 0,
+      dead: map.get("dead") ?? 0,
+      oldestQueuedAgeMs
+    };
+  }
+  listDeadJobs(limit = 50, orgId) {
+    const safeLimit = Math.min(Math.max(1, limit), 200);
+    const extended = this.hasExtendedColumns();
+    const rows = extended && orgId ? db.prepare("SELECT * FROM jobs WHERE status = 'dead' AND org_id = ? ORDER BY updated_at DESC LIMIT ?").all(orgId, safeLimit) : db.prepare("SELECT * FROM jobs WHERE status = 'dead' ORDER BY updated_at DESC LIMIT ?").all(safeLimit);
+    return rows.map((r) => ({
+      id: r.id,
+      type: r.type,
+      orgId: r.org_id ?? null,
+      attempts: r.attempts,
+      maxAttempts: r.max_attempts,
+      lastError: r.last_error,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+  }
+  replayDeadJob(id, orgId) {
+    const extended = this.hasExtendedColumns();
+    const res = extended && orgId ? db.prepare(
+      "UPDATE jobs SET status = 'queued', attempts = 0, run_at = ?, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ? AND status = 'dead' AND org_id = ?"
+    ).run(now5(), now5(), id, orgId) : db.prepare(
+      "UPDATE jobs SET status = 'queued', attempts = 0, run_at = ?, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ? AND status = 'dead'"
+    ).run(now5(), now5(), id);
+    return res.changes > 0;
   }
 };
 function hardPurgeUser(userId) {
@@ -4600,8 +5756,265 @@ function hardPurgeUser(userId) {
   logger.info("[jobs] GDPR hard purge completed for user", { userId });
 }
 
+// server/infrastructure/pgQueue.ts
+init_pg();
+init_observability();
+init_telemetry();
+init_config();
+import crypto13 from "crypto";
+function now6() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+var PgJobQueue = class {
+  constructor(mailer2, handlers = {}, workerId, db2 = pgExecutor, limits) {
+    this.mailer = mailer2;
+    this.handlers = handlers;
+    this.db = db2;
+    this.timer = null;
+    this.running = false;
+    this.workerId = workerId ?? `pg-worker-${process.pid}-${crypto13.randomUUID().slice(0, 8)}`;
+    this.maxDepth = limits?.maxDepth ?? QUEUE_MAX_DEPTH;
+    this.maxOrgDepth = limits?.maxOrgDepth ?? QUEUE_MAX_ORG_DEPTH;
+    this.concurrency = Math.max(1, limits?.concurrency ?? QUEUE_WORKER_CONCURRENCY);
+    this.handlers["email.send"] ??= async (p) => {
+      await this.mailer.send(p);
+    };
+    this.handlers["billing.dunning"] ??= async (p) => {
+      const subject = p.day === 0 ? "Action Required: Payment Failed (7-Day Grace Period Active)" : p.day === 3 ? "Reminder: 4 Days Remaining on Your Workspace Grace Period" : "Workspace Suspended: Grace Period Expired";
+      const text = `Please update your payment method: ${APP_URL}/billing`;
+      await this.mailer.send({ to: p.email, subject, text });
+    };
+    this.handlers["user.purge"] ??= async (p) => {
+      await this.db.query("DELETE FROM api_keys WHERE user_id = $1", [p.userId]).catch(() => {
+      });
+      await this.db.query("DELETE FROM users WHERE id = $1", [p.userId]).catch(() => {
+      });
+      logger.info("[pg-jobs] GDPR hard purge completed for user", { userId: p.userId });
+    };
+  }
+  register(type, handler2) {
+    this.handlers[type] = handler2;
+  }
+  async enqueue(type, payload, opts = {}) {
+    const orgId = opts.orgId ?? (typeof payload.orgId === "string" ? payload.orgId : null);
+    const totalRes = await this.db.query(
+      "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')"
+    );
+    const totalPending = Number(totalRes.rows[0]?.n ?? 0);
+    if (totalPending >= this.maxDepth) {
+      logger.warn("[pg-jobs] backpressure rejected enqueue (global cap)", { type, totalPending, maxDepth: this.maxDepth });
+      throw new QueueBackpressureError("Job queue is saturated; please retry shortly.", 503, 15);
+    }
+    if (orgId) {
+      const orgRes = await this.db.query(
+        "SELECT COUNT(*) AS n FROM jobs WHERE org_id = $1 AND status IN ('queued','running')",
+        [orgId]
+      );
+      const orgPending = Number(orgRes.rows[0]?.n ?? 0);
+      if (orgPending >= this.maxOrgDepth) {
+        logger.warn("[pg-jobs] backpressure rejected enqueue (tenant cap)", { type, orgId, orgPending });
+        throw new QueueBackpressureError("Workspace job queue quota exceeded; please retry shortly.", 429, 10);
+      }
+    }
+    const at = (opts.runAt ?? /* @__PURE__ */ new Date()).toISOString();
+    const expiresAt = opts.deadlineMs ? new Date(Date.now() + opts.deadlineMs).toISOString() : null;
+    const activeCtx = getTraceContext();
+    const traceId = payload._traceId || activeCtx?.traceId || crypto13.randomUUID().replace(/-/g, "");
+    const payloadWithTrace = { ...payload, _traceId: traceId };
+    const res = await this.db.query(
+      `INSERT INTO jobs (type, payload, status, org_id, run_at, expires_at, attempts, max_attempts, last_error, locked_by, locked_at, created_at, updated_at)
+       VALUES ($1, $2, 'queued', $3, $4, $5, 0, $6, NULL, NULL, NULL, $7, $8)
+       RETURNING id`,
+      [type, JSON.stringify(payloadWithTrace), orgId, at, expiresAt, opts.maxAttempts ?? 5, now6(), now6()]
+    );
+    const id = Number(res.rows[0]?.id ?? 0);
+    logger.debug("[pg-jobs] enqueued", { type, id, orgId, traceId });
+    return id;
+  }
+  /**
+   * Lock-free multi-worker claim using PostgreSQL `FOR UPDATE SKIP LOCKED`.
+   */
+  async claimNextJob() {
+    const ts = now6();
+    const res = await this.db.query(
+      `UPDATE jobs
+       SET status = 'running', locked_by = $1, locked_at = $2, updated_at = $2
+       WHERE id = (
+         SELECT id FROM jobs
+         WHERE status = 'queued'
+           AND locked_by IS NULL
+           AND run_at <= $2
+         ORDER BY id ASC
+         FOR UPDATE SKIP LOCKED
+         LIMIT 1
+       )
+       RETURNING *`,
+      [this.workerId, ts]
+    );
+    return res.rows[0];
+  }
+  async executeJob(job) {
+    if (job.expires_at && new Date(job.expires_at).getTime() <= Date.now()) {
+      await this.db.query(
+        "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, last_error = $1, updated_at = $2 WHERE id = $3 AND locked_by = $4",
+        ["Job exceeded overall deadline (expires_at)", now6(), job.id, this.workerId]
+      );
+      return false;
+    }
+    const handler2 = this.handlers[job.type];
+    if (!handler2) {
+      await this.db.query(
+        "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, last_error = $1, updated_at = $2 WHERE id = $3 AND locked_by = $4",
+        [`no handler for type "${job.type}"`, now6(), job.id, this.workerId]
+      );
+      return false;
+    }
+    const rawPayload = typeof job.payload === "string" ? JSON.parse(job.payload) : job.payload;
+    const traceId = rawPayload && typeof rawPayload === "object" && rawPayload._traceId ? String(rawPayload._traceId) : `job-${job.id}`;
+    let completed = false;
+    await runWithTraceContext({ traceId, requestId: traceId }, async () => {
+      await startSpan(
+        `job.execute.${job.type}`,
+        async (span) => {
+          span.setAttribute("job.id", job.id);
+          span.setAttribute("job.type", job.type);
+          span.setAttribute("job.attempt", job.attempts + 1);
+          try {
+            await handler2(rawPayload);
+            const res = await this.db.query(
+              "UPDATE jobs SET status = 'done', locked_by = NULL, locked_at = NULL, updated_at = $1 WHERE id = $2 AND locked_by = $3",
+              [now6(), job.id, this.workerId]
+            );
+            if ((res.rowCount ?? 0) === 0) {
+              logger.warn("[pg-jobs] lease lost before completion fence", { id: job.id, workerId: this.workerId });
+            } else {
+              completed = true;
+            }
+          } catch (err) {
+            const jobErr = err;
+            const attempts = job.attempts + 1;
+            const safeError = sanitizeJobError(err);
+            const deadlineExceeded = Boolean(job.expires_at && new Date(job.expires_at).getTime() <= Date.now());
+            const shouldParkDead = Boolean(jobErr?.nonRetryable) || deadlineExceeded || attempts >= job.max_attempts;
+            if (shouldParkDead) {
+              await this.db.query(
+                "UPDATE jobs SET status = 'dead', locked_by = NULL, locked_at = NULL, attempts = $1, last_error = $2, updated_at = $3 WHERE id = $4 AND locked_by = $5",
+                [attempts, safeError, now6(), job.id, this.workerId]
+              );
+              logger.error("[pg-jobs] dead", { id: job.id, type: job.type, traceId, error: safeError });
+            } else {
+              const delayMs = computeRetryDelayMs(attempts, jobErr?.retryAfterSec);
+              const nextRun = new Date(Date.now() + delayMs).toISOString();
+              await this.db.query(
+                "UPDATE jobs SET status = 'queued', locked_by = NULL, locked_at = NULL, attempts = $1, run_at = $2, last_error = $3, updated_at = $4 WHERE id = $5 AND locked_by = $6",
+                [attempts, nextRun, safeError, now6(), job.id, this.workerId]
+              );
+              logger.warn("[pg-jobs] retry scheduled", { id: job.id, type: job.type, attempt: attempts, delayMs, traceId });
+            }
+          }
+        },
+        { "job.type": job.type }
+      );
+    });
+    return completed;
+  }
+  async processDue(batchLimit = 20) {
+    if (this.running) return 0;
+    this.running = true;
+    try {
+      const zombieCutoff = new Date(Date.now() - 10 * 6e4).toISOString();
+      await this.db.query(
+        "UPDATE jobs SET status = 'queued', attempts = attempts + 1, locked_by = NULL, locked_at = NULL, updated_at = $1 WHERE status = 'running' AND (updated_at < $2 OR locked_at < $2)",
+        [now6(), zombieCutoff]
+      );
+      const claimed = [];
+      for (let i = 0; i < batchLimit; i++) {
+        const job = await this.claimNextJob();
+        if (!job) break;
+        claimed.push(job);
+      }
+      if (claimed.length === 0) {
+        await this.db.query("DELETE FROM jobs WHERE status = 'done' AND updated_at < $1", [
+          new Date(Date.now() - 7 * 24 * 36e5).toISOString()
+        ]);
+        return 0;
+      }
+      const semaphore = new Semaphore(this.concurrency);
+      const results = await Promise.all(claimed.map((job) => semaphore.run(() => this.executeJob(job))));
+      const done = results.filter(Boolean).length;
+      await this.db.query("DELETE FROM jobs WHERE status = 'done' AND updated_at < $1", [
+        new Date(Date.now() - 7 * 24 * 36e5).toISOString()
+      ]);
+      return done;
+    } finally {
+      this.running = false;
+    }
+  }
+  startWorker(intervalMs = 1e4) {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.processDue().catch((e) => logger.error("[pg-jobs] worker tick failed", { error: e.message }));
+    }, intervalMs);
+    this.timer.unref?.();
+    logger.info("[pg-jobs] worker started", { workerId: this.workerId, intervalMs, concurrency: this.concurrency });
+  }
+  stopWorker() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+  async getStats() {
+    const res = await this.db.query(
+      "SELECT status, COUNT(*) AS n FROM jobs WHERE status IN ('queued','running','dead') GROUP BY status"
+    );
+    const map = new Map(res.rows.map((r) => [r.status, Number(r.n)]));
+    const oldest = await this.db.query(
+      "SELECT MIN(created_at) AS ts FROM jobs WHERE status = 'queued'"
+    );
+    const ts = oldest.rows[0]?.ts;
+    return {
+      pending: map.get("queued") ?? 0,
+      running: map.get("running") ?? 0,
+      dead: map.get("dead") ?? 0,
+      oldestQueuedAgeMs: ts ? Math.max(0, Date.now() - new Date(ts).getTime()) : 0
+    };
+  }
+  async listDeadJobs(limit = 50, orgId) {
+    const safeLimit = Math.min(Math.max(1, limit), 200);
+    const res = orgId ? await this.db.query(
+      "SELECT * FROM jobs WHERE status = 'dead' AND org_id = $1 ORDER BY updated_at DESC LIMIT $2",
+      [orgId, safeLimit]
+    ) : await this.db.query(
+      "SELECT * FROM jobs WHERE status = 'dead' ORDER BY updated_at DESC LIMIT $1",
+      [safeLimit]
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      type: r.type,
+      orgId: r.org_id ?? null,
+      attempts: Number(r.attempts),
+      maxAttempts: Number(r.max_attempts),
+      lastError: r.last_error,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at)
+    }));
+  }
+  async replayDeadJob(id, orgId) {
+    const ts = now6();
+    const res = orgId ? await this.db.query(
+      "UPDATE jobs SET status = 'queued', attempts = 0, run_at = $1, locked_by = NULL, locked_at = NULL, updated_at = $1 WHERE id = $2 AND status = 'dead' AND org_id = $3",
+      [ts, id, orgId]
+    ) : await this.db.query(
+      "UPDATE jobs SET status = 'queued', attempts = 0, run_at = $1, locked_by = NULL, locked_at = NULL, updated_at = $1 WHERE id = $2 AND status = 'dead'",
+      [ts, id]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+};
+
 // server/infrastructure/webhooks/WebhookDispatcher.ts
-import crypto11 from "crypto";
+import crypto14 from "crypto";
+init_observability();
+init_telemetry();
 
 // server/infrastructure/security/ssrfGuard.ts
 init_config();
@@ -4708,9 +6121,10 @@ async function assertSafeWebhookUrl(rawUrl, options2) {
 }
 
 // server/infrastructure/webhooks/WebhookDispatcher.ts
+init_config();
 function signWebhookPayload(payload, secret, timestamp = Math.floor(Date.now() / 1e3)) {
   const payloadString = JSON.stringify(payload);
-  const signature = crypto11.createHmac("sha256", secret).update(`${timestamp}.${payloadString}`).digest("hex");
+  const signature = crypto14.createHmac("sha256", secret).update(`${timestamp}.${payloadString}`).digest("hex");
   return {
     timestamp,
     signature,
@@ -4728,7 +6142,9 @@ var WebhookDispatcher = class {
     if (!signingSecret) {
       const endpoint = await this.webhookRepository.findEndpointById(job.endpointId, job.orgId);
       if (!endpoint) {
-        throw new Error("Webhook endpoint no longer exists");
+        const missingErr = new Error("Webhook endpoint no longer exists");
+        missingErr.nonRetryable = true;
+        throw missingErr;
       }
       signingSecret = endpoint.secret;
     }
@@ -4742,61 +6158,86 @@ var WebhookDispatcher = class {
       "X-Webhook-Timestamp": String(timestamp),
       "X-Webhook-Signature": sigHeader
     };
+    const circuit = getOrCreateCircuitBreaker(`webhook:${job.endpointId}`, {
+      failureThreshold: 5,
+      resetTimeoutMs: 6e4,
+      isFailure: (err) => !err?.nonRetryable
+    });
     const start = Date.now();
-    try {
-      const res = await fetch(job.url, {
-        method: "POST",
-        headers,
-        body: bodyString,
-        redirect: "error",
-        signal: AbortSignal.timeout(1e4)
-      });
-      const durationMs = Date.now() - start;
-      const text = await res.text().catch(() => "");
-      if (res.ok) {
-        await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
-          status: "success",
-          responseStatus: res.status,
-          responseBody: text.slice(0, 2048),
-          durationMs,
-          deliveredAt: /* @__PURE__ */ new Date()
-        });
-        logger.info("[webhook] delivered successfully", {
-          deliveryId: job.deliveryId,
-          endpointId: job.endpointId,
-          status: res.status,
-          durationMs
-        });
-      } else {
-        const errorMsg = `HTTP ${res.status} ${res.statusText || "Error"}`;
-        await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
-          status: "failed",
-          responseStatus: res.status,
-          responseBody: text.slice(0, 2048),
-          durationMs,
-          error: errorMsg
-        });
-        logger.warn("[webhook] delivery responded with non-2xx", {
-          deliveryId: job.deliveryId,
-          status: res.status,
-          durationMs
-        });
-        throw new Error(errorMsg);
-      }
-    } catch (err) {
-      const durationMs = Date.now() - start;
-      await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
-        status: "failed",
-        durationMs,
-        error: err.message ?? "Network error"
-      });
-      logger.error("[webhook] delivery network/timeout error", {
-        deliveryId: job.deliveryId,
-        error: err.message,
-        durationMs
-      });
-      throw err;
-    }
+    await startSpan(
+      "http.webhook.deliver",
+      async (span) => {
+        span.setAttribute("webhook.endpoint_id", job.endpointId);
+        span.setAttribute("webhook.event_type", job.eventType);
+        try {
+          await circuit.execute(async () => {
+            const res = await fetch(job.url, {
+              method: "POST",
+              headers,
+              body: bodyString,
+              redirect: "error",
+              signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)
+            });
+            const durationMs = Date.now() - start;
+            const text = await res.text().catch(() => "");
+            span.setAttribute("http.status_code", res.status);
+            if (res.ok) {
+              await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
+                status: "success",
+                responseStatus: res.status,
+                responseBody: text.slice(0, 2048),
+                durationMs,
+                deliveredAt: /* @__PURE__ */ new Date()
+              });
+              logger.info("[webhook] delivered successfully", {
+                deliveryId: job.deliveryId,
+                endpointId: job.endpointId,
+                status: res.status,
+                durationMs
+              });
+            } else {
+              const errorMsg = `HTTP ${res.status} ${res.statusText || "Error"}`;
+              await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
+                status: "failed",
+                responseStatus: res.status,
+                responseBody: text.slice(0, 2048),
+                durationMs,
+                error: errorMsg
+              });
+              logger.warn("[webhook] delivery responded with non-2xx", {
+                deliveryId: job.deliveryId,
+                status: res.status,
+                durationMs
+              });
+              const err = new Error(errorMsg);
+              const retryAfterRaw = res.headers?.get?.("retry-after");
+              if (retryAfterRaw) {
+                const sec = parseInt(retryAfterRaw, 10);
+                if (Number.isFinite(sec) && sec > 0) err.retryAfterSec = sec;
+              }
+              if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+                err.nonRetryable = true;
+              }
+              throw err;
+            }
+          });
+        } catch (err) {
+          const durationMs = Date.now() - start;
+          await this.webhookRepository.updateDelivery(job.deliveryId, job.orgId, {
+            status: "failed",
+            durationMs,
+            error: err.message ?? "Network error"
+          });
+          logger.error("[webhook] delivery network/timeout error", {
+            deliveryId: job.deliveryId,
+            error: err.message,
+            durationMs
+          });
+          throw err;
+        }
+      },
+      { "peer.service": "customer-webhook" }
+    );
   }
   async testPing(endpoint) {
     const pingPayload = {
@@ -4905,7 +6346,19 @@ var WebhookDispatcher = class {
         {},
         event.id
       );
-      await this.webhookRepository.saveDelivery(delivery);
+      try {
+        await this.webhookRepository.saveDelivery(delivery);
+      } catch (err) {
+        const msg = String(err?.message || "").toLowerCase();
+        if (err?.code === "23505" || err?.code === "SQLITE_CONSTRAINT_UNIQUE" || msg.includes("unique constraint")) {
+          logger.debug("[webhook] skipping duplicate outbox event delivery", {
+            endpointId: ep.id,
+            eventId: event.id
+          });
+          continue;
+        }
+        throw err;
+      }
       await this.jobQueue.enqueue(
         "webhook.deliver",
         {
@@ -4916,7 +6369,7 @@ var WebhookDispatcher = class {
           payload: event.payload,
           url: ep.url
         },
-        { maxAttempts: 10 }
+        { maxAttempts: 10, orgId, deadlineMs: 24 * 60 * 6e4 }
       );
     }
   }
@@ -4941,10 +6394,12 @@ function createSystemModule(options2) {
   const outboxRepository2 = isPostgres ? new PgOutboxRepository() : new SqliteOutboxRepository();
   const complianceRepository2 = isPostgres ? new PgComplianceRepository() : new SqliteComplianceRepository();
   const idempotencyStore2 = isPostgres ? new PgIdempotencyStore() : new SqliteIdempotencyStore();
+  const unitOfWork2 = isPostgres ? new PgUnitOfWork() : new SqliteUnitOfWork();
+  const cache2 = createCache();
   const outboxRelay2 = new OutboxRelay(outboxRepository2);
   const mailer2 = createMailer();
   const storage2 = createStorage();
-  const jobQueue2 = new JobQueue(mailer2);
+  const jobQueue2 = isPostgres ? new PgJobQueue(mailer2) : new JobQueue(mailer2);
   const whRepo = options2?.webhookRepository ?? webhookRepository;
   const webhookDispatcher2 = new WebhookDispatcher(whRepo, jobQueue2);
   webhookDispatcher2.registerWithSystem(outboxRelay2);
@@ -4952,6 +6407,8 @@ function createSystemModule(options2) {
     outboxRepository: outboxRepository2,
     complianceRepository: complianceRepository2,
     idempotencyStore: idempotencyStore2,
+    unitOfWork: unitOfWork2,
+    cache: cache2,
     outboxRelay: outboxRelay2,
     mailer: mailer2,
     storage: storage2,
@@ -4964,6 +6421,8 @@ ProfileService.setDefaultComplianceRepository(defaultSystemModule.complianceRepo
 var outboxRepository = defaultSystemModule.outboxRepository;
 var complianceRepository = defaultSystemModule.complianceRepository;
 var idempotencyStore = defaultSystemModule.idempotencyStore;
+var unitOfWork = defaultSystemModule.unitOfWork;
+var cache = defaultSystemModule.cache;
 var outboxRelay = defaultSystemModule.outboxRelay;
 var mailer = defaultSystemModule.mailer;
 var storage = defaultSystemModule.storage;
@@ -4990,6 +6449,7 @@ var sharedProfileService = new ProfileService(
 );
 
 // server/app.ts
+init_pg();
 init_config();
 
 // server/config/swagger.ts
@@ -5065,6 +6525,7 @@ var options = {
 var swaggerSpec = swaggerJsdoc(options);
 
 // server/app.ts
+init_redis();
 import swaggerUi from "swagger-ui-express";
 import { RedisStore as RedisStore4 } from "rate-limit-redis";
 
@@ -5287,120 +6748,167 @@ var UserController = class {
   }
 };
 
+// server/domain/interfaces/IUnitOfWork.ts
+var noopUnitOfWork = {
+  async run(work) {
+    return work();
+  }
+};
+
 // server/domain/services/UserService.ts
-import crypto12 from "crypto";
+import crypto15 from "crypto";
 var UserService = class {
-  constructor(userRepository2, tokenStore2, membershipRepository4) {
+  constructor(userRepository2, tokenStore2, membershipRepository4, uow = noopUnitOfWork, outbox) {
     this.userRepository = userRepository2;
     this.tokenStore = tokenStore2;
     this.membershipRepository = membershipRepository4;
+    this.uow = uow;
+    this.outbox = outbox;
   }
   async createUser(name, email, orgId) {
-    const existingUser = await this.userRepository.findByEmail(email);
-    if (existingUser) {
-      if (this.membershipRepository) {
-        const existingMem = await this.membershipRepository.findByUserAndOrg(existingUser.id, orgId);
-        if (existingMem) {
-          throw new BusinessException("User is already a member of this workspace");
+    return this.uow.run(async () => {
+      const existingUser = await this.userRepository.findByEmail(email);
+      if (existingUser) {
+        if (this.membershipRepository) {
+          const existingMem = await this.membershipRepository.findByUserAndOrg(existingUser.id, orgId);
+          if (existingMem) {
+            throw new BusinessException("User is already a member of this workspace");
+          }
+          const membership = Membership.create(existingUser.id, orgId, "user");
+          await this.membershipRepository.save(membership);
+          if (this.outbox) {
+            await this.outbox.save(
+              OutboxEvent.create("user", existingUser.id, "user.invited", {
+                orgId,
+                userId: existingUser.id,
+                isExistingUser: true
+              })
+            );
+          }
+          return { user: existingUser, inviteToken: "", isExistingUser: true };
         }
-        const membership = Membership.create(existingUser.id, orgId, "user");
-        await this.membershipRepository.save(membership);
-        return { user: existingUser, inviteToken: "", isExistingUser: true };
+        throw new BusinessException("User with this email already exists");
       }
-      throw new BusinessException("User with this email already exists");
-    }
-    const user = await User.create(name, email, `unusable-${crypto12.randomBytes(24).toString("hex")}`, "user");
-    user.orgId = orgId;
-    await this.userRepository.save(user);
-    if (this.membershipRepository) {
-      await this.membershipRepository.save(Membership.create(user.id, orgId, "user"));
-    }
-    const inviteToken = crypto12.randomBytes(32).toString("base64url");
-    await this.tokenStore.createAuthToken({
-      userId: user.id,
-      type: "invite",
-      tokenHash: crypto12.createHash("sha256").update(inviteToken).digest("hex"),
-      expiresAt: new Date(Date.now() + 7 * 864e5),
-      meta: { orgId, email }
+      const user = await User.create(name, email, `unusable-${crypto15.randomBytes(24).toString("hex")}`, "user");
+      user.orgId = orgId;
+      await this.userRepository.save(user);
+      if (this.membershipRepository) {
+        await this.membershipRepository.save(Membership.create(user.id, orgId, "user"));
+      }
+      const inviteToken = crypto15.randomBytes(32).toString("base64url");
+      await this.tokenStore.createAuthToken({
+        userId: user.id,
+        type: "invite",
+        tokenHash: crypto15.createHash("sha256").update(inviteToken).digest("hex"),
+        expiresAt: new Date(Date.now() + 7 * 864e5),
+        meta: { orgId, email }
+      });
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("user", user.id, "user.created", {
+            orgId,
+            userId: user.id,
+            name: user.name
+          })
+        );
+      }
+      return { user, inviteToken, isExistingUser: false };
     });
-    return { user, inviteToken, isExistingUser: false };
   }
   // ID-ORACLE GUARD (tenancy): mutations by :id MUST prove the target lives
   // in the caller's org. Missing OR foreign both answer 404.
   async toggleUserStatus(id, orgId, actorId) {
-    const user = await this.userRepository.findById(id);
-    if (!user) {
-      throw new NotFoundException("User not found");
-    }
-    if (this.membershipRepository) {
-      const mem = await this.membershipRepository.findByUserAndOrg(id, orgId);
-      if (!mem) throw new NotFoundException("User not found");
-      if (actorId && actorId === id) {
-        throw new BusinessException("Cannot deactivate your own account");
+    return this.uow.run(async () => {
+      const user = await this.userRepository.findById(id);
+      if (!user) {
+        throw new NotFoundException("User not found");
       }
-      if (mem.role === "admin" && user.isActive) {
-        const adminCount = await this.membershipRepository.countAdminsByOrg(orgId);
-        if (adminCount <= 1) {
-          throw new BusinessException("Cannot deactivate the sole admin of the workspace");
+      if (this.membershipRepository) {
+        const mem = await this.membershipRepository.findByUserAndOrg(id, orgId);
+        if (!mem) throw new NotFoundException("User not found");
+        if (actorId && actorId === id) {
+          throw new BusinessException("Cannot deactivate your own account");
+        }
+        if (mem.role === "admin" && user.isActive) {
+          const adminCount = await this.membershipRepository.countAdminsByOrg(orgId);
+          if (adminCount <= 1) {
+            throw new BusinessException("Cannot deactivate the sole admin of the workspace");
+          }
+        }
+        const userMemberships = await this.membershipRepository.findAllByUser(id);
+        if (userMemberships.length > 1) {
+          throw new BusinessException(
+            "Cannot globally deactivate a member who belongs to multiple workspaces. Remove them from this workspace instead."
+          );
+        }
+      } else {
+        if (user.orgId !== orgId) throw new NotFoundException("User not found");
+        if (actorId && actorId === id) throw new BusinessException("Cannot deactivate your own account");
+        if (user.role === "admin" && user.isActive) {
+          const orgUsers = await this.userRepository.findAllByOrg(orgId);
+          const activeAdmins = orgUsers.filter((u) => u.role === "admin" && u.isActive && u.id !== id);
+          if (activeAdmins.length === 0) {
+            throw new BusinessException("Cannot deactivate the sole admin of the workspace");
+          }
         }
       }
-      const userMemberships = await this.membershipRepository.findAllByUser(id);
-      if (userMemberships.length > 1) {
-        throw new BusinessException(
-          "Cannot globally deactivate a member who belongs to multiple workspaces. Remove them from this workspace instead."
+      user.toggleActiveStatus();
+      await this.userRepository.save(user);
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("user", user.id, "user.status.updated", {
+            orgId,
+            userId: user.id,
+            isActive: user.isActive
+          })
         );
       }
-    } else {
-      if (user.orgId !== orgId) throw new NotFoundException("User not found");
-      if (actorId && actorId === id) throw new BusinessException("Cannot deactivate your own account");
-      if (user.role === "admin" && user.isActive) {
-        const orgUsers = await this.userRepository.findAllByOrg(orgId);
-        const activeAdmins = orgUsers.filter((u) => u.role === "admin" && u.isActive && u.id !== id);
-        if (activeAdmins.length === 0) {
-          throw new BusinessException("Cannot deactivate the sole admin of the workspace");
-        }
-      }
-    }
-    user.toggleActiveStatus();
-    await this.userRepository.save(user);
-    return user;
+      return user;
+    });
   }
   async deleteUser(id, orgId, actorId) {
-    const user = await this.userRepository.findById(id);
-    if (!user) {
-      throw new NotFoundException("User not found");
-    }
-    if (this.membershipRepository) {
-      const mem = await this.membershipRepository.findByUserAndOrg(id, orgId);
-      if (!mem) throw new NotFoundException("User not found");
-      if (actorId && actorId === id) {
-        throw new BusinessException("Cannot delete your own account via user management");
+    return this.uow.run(async () => {
+      const user = await this.userRepository.findById(id);
+      if (!user) {
+        throw new NotFoundException("User not found");
       }
-      if (mem.role === "admin") {
-        const adminCount = await this.membershipRepository.countAdminsByOrg(orgId);
-        if (adminCount <= 1) {
-          throw new BusinessException("Cannot delete the sole admin of the workspace");
+      if (this.membershipRepository) {
+        const mem = await this.membershipRepository.findByUserAndOrg(id, orgId);
+        if (!mem) throw new NotFoundException("User not found");
+        if (actorId && actorId === id) {
+          throw new BusinessException("Cannot delete your own account via user management");
         }
-      }
-      await this.membershipRepository.delete(id, orgId);
-      const remaining = await this.membershipRepository.findAllByUser(id);
-      if (remaining.length === 0) {
+        if (mem.role === "admin") {
+          const adminCount = await this.membershipRepository.countAdminsByOrg(orgId);
+          if (adminCount <= 1) {
+            throw new BusinessException("Cannot delete the sole admin of the workspace");
+          }
+        }
+        await this.membershipRepository.delete(id, orgId);
+        const remaining = await this.membershipRepository.findAllByUser(id);
+        if (remaining.length === 0) {
+          await this.userRepository.delete(id);
+        }
+      } else {
+        if (user.orgId !== orgId) throw new NotFoundException("User not found");
+        if (actorId && actorId === id) {
+          throw new BusinessException("Cannot delete your own account via user management");
+        }
+        if (user.role === "admin") {
+          const orgUsers = await this.userRepository.findAllByOrg(orgId);
+          const otherAdmins = orgUsers.filter((u) => u.role === "admin" && u.isActive && u.id !== id);
+          if (otherAdmins.length === 0) {
+            throw new BusinessException("Cannot delete the sole admin of the workspace");
+          }
+        }
         await this.userRepository.delete(id);
       }
-    } else {
-      if (user.orgId !== orgId) throw new NotFoundException("User not found");
-      if (actorId && actorId === id) {
-        throw new BusinessException("Cannot delete your own account via user management");
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("user", id, "user.deleted", { orgId, userId: id })
+        );
       }
-      if (user.role === "admin") {
-        const orgUsers = await this.userRepository.findAllByOrg(orgId);
-        const otherAdmins = orgUsers.filter((u) => u.role === "admin" && u.isActive && u.id !== id);
-        if (otherAdmins.length === 0) {
-          throw new BusinessException("Cannot delete the sole admin of the workspace");
-        }
-      }
-      await this.userRepository.delete(id);
-    }
+    });
   }
   /** Tenant-scoped listing — admins see users in their OWN org through memberships. */
   async getAllUsers(orgId) {
@@ -5507,7 +7015,7 @@ function createRequirePlan(subscriptionRepository2, membershipRepository4) {
 // server/api/routes/userRoutes.ts
 var router = Router();
 var requirePlan = createRequirePlan(subscriptionRepository, membershipRepository);
-var userService = new UserService(userRepository, tokenStore, membershipRepository);
+var userService = new UserService(userRepository, tokenStore, membershipRepository, unitOfWork, outboxRepository);
 var requireActiveUser = createRequireActiveUser(userRepository);
 var userController = new UserController(userService, jobQueue);
 router.post("/", authenticate, requireActiveUser, resolveTenant, authorizeAdmin, requirePlan({ enforceSeats: true }), userController.createUser);
@@ -5521,7 +7029,7 @@ import rateLimit2 from "express-rate-limit";
 import { RedisStore as RedisStore2 } from "rate-limit-redis";
 
 // server/api/controllers/AuthController.ts
-import crypto13 from "crypto";
+import crypto16 from "crypto";
 
 // server/api/dtos/AuthDTO.ts
 import { z as z3 } from "zod";
@@ -5903,7 +7411,7 @@ var AuthController = class {
         const state = typeof (req.query.state ?? req.body?.state) === "string" ? String(req.query.state ?? req.body?.state) : void 0;
         const savedState = typeof req.cookies?.oauth_state === "string" ? req.cookies.oauth_state : void 0;
         const stateValid = Boolean(
-          savedState && state && Buffer.byteLength(savedState) === Buffer.byteLength(state) && crypto13.timingSafeEqual(Buffer.from(savedState), Buffer.from(state))
+          savedState && state && Buffer.byteLength(savedState) === Buffer.byteLength(state) && crypto16.timingSafeEqual(Buffer.from(savedState), Buffer.from(state))
         );
         if (!stateValid) {
           res.status(400).json({ message: "Invalid OAuth state" });
@@ -5968,6 +7476,9 @@ var AuthController = class {
 
 // server/infrastructure/oauth/OAuthProviderClient.ts
 init_config();
+init_telemetry();
+var googleOAuthCircuit = getOrCreateCircuitBreaker("oauth:google", { failureThreshold: 5, resetTimeoutMs: 3e4 });
+var githubOAuthCircuit = getOrCreateCircuitBreaker("oauth:github", { failureThreshold: 5, resetTimeoutMs: 3e4 });
 var DefaultOAuthProviderClient = class {
   constructor(googleClientId, googleClientSecret, githubClientId, githubClientSecret) {
     this.googleClientId = googleClientId;
@@ -6005,102 +7516,120 @@ var DefaultOAuthProviderClient = class {
     throw new Error(`Unsupported OAuth provider: ${provider}`);
   }
   async exchangeGoogle(code, redirectUri) {
-    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code,
-        client_id: this.googleClientId,
-        client_secret: this.googleClientSecret,
-        redirect_uri: redirectUri,
-        grant_type: "authorization_code"
+    return startSpan(
+      "http.oauth.google",
+      () => googleOAuthCircuit.execute(async () => {
+        const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS),
+          body: new URLSearchParams({
+            code,
+            client_id: this.googleClientId,
+            client_secret: this.googleClientSecret,
+            redirect_uri: redirectUri,
+            grant_type: "authorization_code"
+          })
+        });
+        if (!tokenRes.ok) {
+          const err = await tokenRes.text();
+          throw new Error(`Google token exchange failed: ${err}`);
+        }
+        const tokenData = await tokenRes.json();
+        if (!tokenData.access_token) {
+          throw new Error("No access_token returned by Google");
+        }
+        const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)
+        });
+        if (!userRes.ok) {
+          throw new Error("Failed to fetch Google userinfo");
+        }
+        const userData = await userRes.json();
+        return {
+          provider: "google",
+          providerSub: userData.sub,
+          email: userData.email,
+          name: userData.name || (userData.email ? userData.email.split("@")[0] : "User") || "User",
+          emailVerified: Boolean(userData.email_verified)
+        };
       })
-    });
-    if (!tokenRes.ok) {
-      const err = await tokenRes.text();
-      throw new Error(`Google token exchange failed: ${err}`);
-    }
-    const tokenData = await tokenRes.json();
-    if (!tokenData.access_token) {
-      throw new Error("No access_token returned by Google");
-    }
-    const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-      headers: { Authorization: `Bearer ${tokenData.access_token}` }
-    });
-    if (!userRes.ok) {
-      throw new Error("Failed to fetch Google userinfo");
-    }
-    const userData = await userRes.json();
-    return {
-      provider: "google",
-      providerSub: userData.sub,
-      email: userData.email,
-      name: userData.name || (userData.email ? userData.email.split("@")[0] : "User") || "User",
-      emailVerified: Boolean(userData.email_verified)
-    };
+    );
   }
   async exchangeGitHub(code, redirectUri) {
-    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json"
-      },
-      body: JSON.stringify({
-        client_id: this.githubClientId,
-        client_secret: this.githubClientSecret,
-        code,
-        redirect_uri: redirectUri
+    return startSpan(
+      "http.oauth.github",
+      () => githubOAuthCircuit.execute(async () => {
+        const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json"
+          },
+          signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS),
+          body: JSON.stringify({
+            client_id: this.githubClientId,
+            client_secret: this.githubClientSecret,
+            code,
+            redirect_uri: redirectUri
+          })
+        });
+        if (!tokenRes.ok) {
+          const err = await tokenRes.text();
+          throw new Error(`GitHub token exchange failed: ${err}`);
+        }
+        const tokenData = await tokenRes.json();
+        if (!tokenData.access_token) {
+          throw new Error("No access_token returned by GitHub");
+        }
+        const userRes = await fetch("https://api.github.com/user", {
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            "User-Agent": "CleanArchitecture-SaaS",
+            Accept: "application/vnd.github.v3+json"
+          },
+          signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)
+        });
+        if (!userRes.ok) {
+          throw new Error("Failed to fetch GitHub user");
+        }
+        const userData = await userRes.json();
+        let email;
+        let emailVerified = false;
+        const emailRes = await fetch("https://api.github.com/user/emails", {
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            "User-Agent": "CleanArchitecture-SaaS",
+            Accept: "application/vnd.github.v3+json"
+          },
+          signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)
+        });
+        if (emailRes.ok) {
+          const emails = await emailRes.json();
+          const primary = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified);
+          if (primary) {
+            email = primary.email;
+            emailVerified = Boolean(primary.verified);
+          }
+        }
+        if (!email || !emailVerified) {
+          throw new Error("No verified email found on GitHub account");
+        }
+        return {
+          provider: "github",
+          providerSub: String(userData.id),
+          email,
+          name: userData.name || userData.login,
+          emailVerified
+        };
       })
-    });
-    if (!tokenRes.ok) {
-      const err = await tokenRes.text();
-      throw new Error(`GitHub token exchange failed: ${err}`);
-    }
-    const tokenData = await tokenRes.json();
-    if (!tokenData.access_token) {
-      throw new Error("No access_token returned by GitHub");
-    }
-    const userRes = await fetch("https://api.github.com/user", {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-        "User-Agent": "CleanArchitecture-SaaS",
-        Accept: "application/vnd.github.v3+json"
-      }
-    });
-    if (!userRes.ok) {
-      throw new Error("Failed to fetch GitHub user");
-    }
-    const userData = await userRes.json();
-    let email;
-    let emailVerified = false;
-    const emailRes = await fetch("https://api.github.com/user/emails", {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-        "User-Agent": "CleanArchitecture-SaaS",
-        Accept: "application/vnd.github.v3+json"
-      }
-    });
-    if (emailRes.ok) {
-      const emails = await emailRes.json();
-      const primary = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified);
-      if (primary) {
-        email = primary.email;
-        emailVerified = Boolean(primary.verified);
-      }
-    }
-    if (!email || !emailVerified) {
-      throw new Error("No verified email found on GitHub account");
-    }
-    return {
-      provider: "github",
-      providerSub: String(userData.id),
-      email,
-      name: userData.name || userData.login,
-      emailVerified
-    };
+    );
   }
 };
+
+// server/api/routes/authRoutes.ts
+init_redis();
 
 // server/domain/services/PasskeyService.ts
 import {
@@ -6256,7 +7785,7 @@ var PasskeyService = class {
 
 // server/api/controllers/PasskeyController.ts
 init_config();
-import crypto14 from "crypto";
+import crypto17 from "crypto";
 var ACCESS_COOKIE2 = {
   httpOnly: true,
   secure: IS_PROD,
@@ -6287,17 +7816,17 @@ var CLEAR_COOKIE_OPTIONS2 = {
 };
 var challengeStore = /* @__PURE__ */ new Map();
 function storeChallenge(challenge, userId) {
-  const now8 = Date.now();
+  const now9 = Date.now();
   if (challengeStore.size > 1e3) {
     for (const [k, v] of challengeStore) {
-      if (v.expiresAt <= now8) challengeStore.delete(k);
+      if (v.expiresAt <= now9) challengeStore.delete(k);
     }
   }
-  const handle = crypto14.randomBytes(24).toString("base64url");
+  const handle = crypto17.randomBytes(24).toString("base64url");
   challengeStore.set(handle, {
     challenge,
     userId,
-    expiresAt: now8 + CHALLENGE_TTL_MS
+    expiresAt: now9 + CHALLENGE_TTL_MS
   });
   return handle;
 }
@@ -6467,6 +7996,7 @@ var PasskeyController = class {
 };
 
 // server/api/middleware/loginAccountLimiter.ts
+init_redis();
 import rateLimit from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 var WINDOW_MS = 15 * 6e4;
@@ -6497,6 +8027,7 @@ function getRedisLimiter() {
       keyGenerator: (req) => getNormalizedEmail(req) || "unknown",
       skip: (req) => !getNormalizedEmail(req),
       handler: (_req, res) => {
+        res.setHeader("Retry-After", String(Math.ceil(WINDOW_MS / 1e3)));
         res.status(429).json({ message: "Too many login attempts for this account, please try again later" });
       },
       store: new RedisStore({
@@ -6521,6 +8052,9 @@ function loginAccountLimiter(req, res, next) {
   const cutoff = Date.now() - WINDOW_MS;
   const recent = (hits.get(email) ?? []).filter((t) => t > cutoff);
   if (recent.length >= MAX_ATTEMPTS) {
+    const oldest = recent[0] ?? Date.now();
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + WINDOW_MS - Date.now()) / 1e3));
+    res.setHeader("Retry-After", String(retryAfterSec));
     res.status(429).json({ message: "Too many login attempts for this account, please try again later" });
     return;
   }
@@ -6827,9 +8361,11 @@ import { z as z5 } from "zod";
 // server/domain/services/BillingService.ts
 var DUNNING_GRACE_MS = 7 * 864e5;
 var BillingService = class {
-  constructor(subscriptions, orgs) {
+  constructor(subscriptions, orgs, uow = noopUnitOfWork, outbox) {
     this.subscriptions = subscriptions;
     this.orgs = orgs;
+    this.uow = uow;
+    this.outbox = outbox;
   }
   /**
    * Idempotency gate: returns false when this event was already processed
@@ -6855,64 +8391,100 @@ var BillingService = class {
     sub.updatedAt = /* @__PURE__ */ new Date();
     return this.subscriptions.save(sub);
   }
-  /** checkout.session.completed: wire the Stripe subscription to our org. */
+  /** checkout.session.completed: wire the Stripe subscription to our org atomically. */
   async completeCheckout(input) {
-    const sub = await this.forOrg(input.orgId);
-    sub.plan = input.plan;
-    sub.status = "active";
-    sub.provider = "stripe";
-    sub.providerRef = input.subscriptionId;
-    if (input.customerId) sub.customerRef = input.customerId;
-    if (input.seats !== void 0) sub.seats = input.seats;
-    sub.graceUntil = null;
-    await this.touch(sub);
-    const org = await this.orgs.findById(input.orgId);
-    if (org) {
-      org.plan = input.plan;
-      await this.orgs.save(org);
-    }
-    return sub;
-  }
-  /** customer.subscription.updated: mirror status/plan (price change = plan change). */
-  async syncSubscription(input) {
-    const sub = await this.forSubscription(input.subscriptionId);
-    const mapped = mapStripeStatus(input.stripeStatus);
-    sub.status = mapped.status;
-    sub.graceUntil = mapped.grace ? new Date(Date.now() + DUNNING_GRACE_MS) : null;
-    if (input.seats !== void 0) {
-      sub.seats = input.seats;
-    }
-    if (input.pricePlan) {
-      sub.plan = input.pricePlan;
-      const org = await this.orgs.findById(sub.orgId);
+    return this.uow.run(async () => {
+      const sub = await this.forOrg(input.orgId);
+      sub.plan = input.plan;
+      sub.status = "active";
+      sub.provider = "stripe";
+      sub.providerRef = input.subscriptionId;
+      if (input.customerId) sub.customerRef = input.customerId;
+      if (input.seats !== void 0) sub.seats = input.seats;
+      sub.graceUntil = null;
+      await this.touch(sub);
+      const org = await this.orgs.findById(input.orgId);
       if (org) {
-        org.plan = input.pricePlan;
+        org.plan = input.plan;
         await this.orgs.save(org);
       }
-    }
-    await this.touch(sub);
-    return sub;
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("billing", input.orgId, "billing.checkout.completed", {
+            orgId: input.orgId,
+            plan: input.plan,
+            subscriptionId: input.subscriptionId,
+            seats: sub.seats
+          })
+        );
+      }
+      return sub;
+    });
+  }
+  /** customer.subscription.updated: mirror status/plan (price change = plan change) atomically. */
+  async syncSubscription(input) {
+    return this.uow.run(async () => {
+      const sub = await this.forSubscription(input.subscriptionId);
+      const mapped = mapStripeStatus(input.stripeStatus);
+      sub.status = mapped.status;
+      sub.graceUntil = mapped.grace ? new Date(Date.now() + DUNNING_GRACE_MS) : null;
+      if (input.seats !== void 0) {
+        sub.seats = input.seats;
+      }
+      if (input.pricePlan) {
+        sub.plan = input.pricePlan;
+        const org = await this.orgs.findById(sub.orgId);
+        if (org) {
+          org.plan = input.pricePlan;
+          await this.orgs.save(org);
+        }
+      }
+      await this.touch(sub);
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("billing", sub.orgId, "billing.subscription.updated", {
+            orgId: sub.orgId,
+            plan: sub.plan,
+            status: sub.status,
+            seats: sub.seats
+          })
+        );
+      }
+      return sub;
+    });
   }
   /** Direct seat adjustment (e.g. from seats slider in billing settings). */
   async updateSeats(orgId, seats) {
     if (seats < 1) throw new BusinessException("Seats must be at least 1");
-    const sub = await this.forOrg(orgId);
-    sub.seats = seats;
-    await this.touch(sub);
-    return sub;
+    return this.uow.run(async () => {
+      const sub = await this.forOrg(orgId);
+      sub.seats = seats;
+      await this.touch(sub);
+      return sub;
+    });
   }
-  /** customer.subscription.deleted: immediate loss of paid access. */
+  /** customer.subscription.deleted: immediate loss of paid access (atomic with org downgrade & outbox). */
   async cancelSubscription(subscriptionId) {
-    const sub = await this.forSubscription(subscriptionId);
-    sub.status = "canceled";
-    sub.graceUntil = null;
-    await this.touch(sub);
-    const org = await this.orgs.findById(sub.orgId);
-    if (org) {
-      org.plan = "free";
-      await this.orgs.save(org);
-    }
-    return sub;
+    return this.uow.run(async () => {
+      const sub = await this.forSubscription(subscriptionId);
+      sub.status = "canceled";
+      sub.graceUntil = null;
+      await this.touch(sub);
+      const org = await this.orgs.findById(sub.orgId);
+      if (org) {
+        org.plan = "free";
+        await this.orgs.save(org);
+      }
+      if (this.outbox) {
+        await this.outbox.save(
+          OutboxEvent.create("billing", sub.orgId, "billing.subscription.canceled", {
+            orgId: sub.orgId,
+            subscriptionId
+          })
+        );
+      }
+      return sub;
+    });
   }
   /** invoice.payment_failed: dunning starts — past_due WITH grace. */
   async recordPaymentFailure(subscriptionId) {
@@ -6955,10 +8527,14 @@ function mapStripeStatus(status) {
 }
 
 // server/api/routes/billingRoutes.ts
+init_observability();
+init_redis();
 init_config();
 
 // server/infrastructure/billing.ts
-import crypto15 from "crypto";
+init_config();
+import crypto18 from "crypto";
+init_telemetry();
 var StripeError = class extends Error {
   constructor(status, code, message) {
     super(message);
@@ -6966,25 +8542,51 @@ var StripeError = class extends Error {
     this.code = code;
   }
 };
+var stripeCircuit = getOrCreateCircuitBreaker("stripe", {
+  failureThreshold: 5,
+  resetTimeoutMs: 3e4,
+  // Only trip the circuit on 5xx / network / timeout errors — never on 4xx client validation faults
+  isFailure: (err) => !(err instanceof StripeError && err.status >= 400 && err.status < 500)
+});
 function basicAuth(secret) {
   return "Basic " + Buffer.from(secret + ":").toString("base64");
 }
-async function stripeFetch(secret, method, path8, params) {
+async function stripeFetch(secret, method, path8, params, idempotencyKey) {
   const url = "https://api.stripe.com" + path8;
+  const headers = { Authorization: basicAuth(secret) };
+  if (idempotencyKey && method === "POST") {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
   const init2 = {
     method,
-    headers: { Authorization: basicAuth(secret) }
+    headers,
+    signal: AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)
   };
   if (params) {
-    init2.headers = { ...init2.headers, "Content-Type": "application/x-www-form-urlencoded" };
+    headers["Content-Type"] = "application/x-www-form-urlencoded";
     init2.body = new URLSearchParams(params).toString();
   }
-  const res = await fetch(url, init2);
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new StripeError(res.status, body?.error?.code ?? "stripe_error", body?.error?.message ?? "Stripe request failed");
-  }
-  return body;
+  return startSpan(
+    `http.stripe.${method}`,
+    async (span) => {
+      span.setAttribute("http.method", method);
+      span.setAttribute("http.target", path8);
+      return stripeCircuit.execute(async () => {
+        const res = await fetch(url, init2);
+        span.setAttribute("http.status_code", res.status);
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new StripeError(
+            res.status,
+            body?.error?.code ?? "stripe_error",
+            body?.error?.message ?? "Stripe request failed"
+          );
+        }
+        return body;
+      });
+    },
+    { "peer.service": "stripe" }
+  );
 }
 function verifyWebhookSignature(rawBody, header, secret, toleranceSec = 300) {
   if (!header || !secret) return false;
@@ -6994,11 +8596,11 @@ function verifyWebhookSignature(rawBody, header, secret, toleranceSec = 300) {
   if (!ts || sigs.length === 0) return false;
   if (Math.abs(Date.now() / 1e3 - parseInt(ts, 10)) > toleranceSec) return false;
   const payload = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody);
-  const expected = crypto15.createHmac("sha256", secret).update(ts + ".").update(payload).digest();
+  const expected = crypto18.createHmac("sha256", secret).update(ts + ".").update(payload).digest();
   return sigs.some((s) => {
     try {
       const sig = Buffer.from(s, "hex");
-      return sig.length === expected.length && crypto15.timingSafeEqual(sig, expected);
+      return sig.length === expected.length && crypto18.timingSafeEqual(sig, expected);
     } catch {
       return false;
     }
@@ -7011,7 +8613,7 @@ var StripeClient = class {
   get enabled() {
     return this.secretKey.length > 0;
   }
-  /** Creates a subscription Checkout Session; metadata ties it back to us. */
+  /** Creates a subscription Checkout Session; forwards optional Idempotency-Key to Stripe. */
   async createCheckoutSession(input) {
     const qty = String(input.quantity ?? 1);
     const params = {
@@ -7030,15 +8632,27 @@ var StripeClient = class {
     };
     if (input.customerId) params.customer = input.customerId;
     else params.customer_email = input.customerEmail;
-    const session = await stripeFetch(this.secretKey, "POST", "/v1/checkout/sessions", params);
+    const session = await stripeFetch(
+      this.secretKey,
+      "POST",
+      "/v1/checkout/sessions",
+      params,
+      input.idempotencyKey
+    );
     return { id: session.id, url: session.url };
   }
   /** Customer portal for self-serve upgrades/cancels/payment updates. */
-  async createPortalSession(customerId, returnUrl) {
-    const session = await stripeFetch(this.secretKey, "POST", "/v1/billing_portal/sessions", {
-      customer: customerId,
-      return_url: returnUrl
-    });
+  async createPortalSession(customerId, returnUrl, idempotencyKey) {
+    const session = await stripeFetch(
+      this.secretKey,
+      "POST",
+      "/v1/billing_portal/sessions",
+      {
+        customer: customerId,
+        return_url: returnUrl
+      },
+      idempotencyKey
+    );
     return { url: session.url };
   }
   /** Fetches a subscription (used when the webhook object lacks metadata). */
@@ -7061,7 +8675,7 @@ function priceToPlan(priceId, map) {
 // server/api/routes/billingRoutes.ts
 var router4 = Router4();
 var requireActiveUser4 = createRequireActiveUser(userRepository);
-var billingService = new BillingService(billingRepository, orgRepository);
+var billingService = new BillingService(billingRepository, orgRepository, unitOfWork, outboxRepository);
 var stripe = new StripeClient(STRIPE_SECRET_KEY);
 var redisClient2 = getRedisClient();
 var checkoutLimiter = rateLimit3({
@@ -7070,6 +8684,11 @@ var checkoutLimiter = rateLimit3({
   message: "Too many billing attempts, please try again later",
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
+  handler: (_req, res) => {
+    res.setHeader("Retry-After", String(15 * 60));
+    res.status(429).json({ message: "Too many billing attempts, please try again later" });
+  },
   store: redisClient2 ? new RedisStore3({
     sendCommand: (...args) => redisClient2.call(args[0] || "", ...args.slice(1)),
     prefix: "rl:checkout:"
@@ -7123,6 +8742,7 @@ router4.post("/checkout", authenticate, requireActiveUser4, resolveTenant, autho
       return;
     }
     const sub = await billingRepository.findByOrgId(r.tenant.orgId);
+    const idempotencyKey = typeof req.headers["idempotency-key"] === "string" && req.headers["idempotency-key"].trim() || typeof req.headers["x-idempotency-key"] === "string" && req.headers["x-idempotency-key"].trim() || void 0;
     const session = await stripe.createCheckoutSession({
       orgId: r.tenant.orgId,
       plan: parsed.data.plan,
@@ -7131,7 +8751,8 @@ router4.post("/checkout", authenticate, requireActiveUser4, resolveTenant, autho
       customerId: sub?.customerRef ?? void 0,
       quantity: parsed.data.seats ?? 1,
       successUrl: `${APP_URL}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancelUrl: `${APP_URL}/billing`
+      cancelUrl: `${APP_URL}/billing`,
+      idempotencyKey
     });
     audit("billing.checkout_created", r.account.id, { orgId: r.tenant.orgId, plan: parsed.data.plan, seats: parsed.data.seats ?? 1 });
     res.json({ url: session.url });
@@ -7561,7 +9182,7 @@ var ApiKeyController = class {
 };
 
 // server/domain/services/ApiKeyService.ts
-import crypto16 from "crypto";
+import crypto19 from "crypto";
 var ApiKeyService = class {
   constructor(apiKeyRepository2) {
     this.apiKeyRepository = apiKeyRepository2;
@@ -7570,10 +9191,10 @@ var ApiKeyService = class {
     if (!name || name.trim().length < 2) {
       throw new ValidationException("Validation failed", { name: "API key name must be at least 2 characters" });
     }
-    const random = crypto16.randomBytes(24).toString("base64url");
+    const random = crypto19.randomBytes(24).toString("base64url");
     const rawKey = `sk_live_${random}`;
     const keyPrefix = `sk_live_${random.slice(0, 6)}...`;
-    const keyHash = crypto16.createHash("sha256").update(rawKey).digest("hex");
+    const keyHash = crypto19.createHash("sha256").update(rawKey).digest("hex");
     const expiresAt = expiresInDays && expiresInDays > 0 ? new Date(Date.now() + expiresInDays * 864e5) : null;
     const apiKey = new ApiKey(
       globalThis.crypto.randomUUID(),
@@ -7604,7 +9225,7 @@ var ApiKeyService = class {
     if (!rawKey || !rawKey.startsWith("sk_live_")) {
       return null;
     }
-    const keyHash = crypto16.createHash("sha256").update(rawKey).digest("hex");
+    const keyHash = crypto19.createHash("sha256").update(rawKey).digest("hex");
     const apiKey = await this.apiKeyRepository.findByHash(keyHash);
     if (!apiKey) return null;
     if (apiKey.isExpired()) {
@@ -7692,8 +9313,55 @@ var auditLogController = new AuditLogController(auditLogRepository);
 var requireActiveUser7 = createRequireActiveUser(userRepository);
 router7.get("/", authenticate, requireActiveUser7, resolveTenant, authorizeAdmin, auditLogController.query);
 
-// server/api/routes/webhookRoutes.ts
+// server/api/routes/adminJobRoutes.ts
 import { Router as Router8 } from "express";
+import rateLimit4 from "express-rate-limit";
+var router8 = Router8();
+var requireActiveUser8 = createRequireActiveUser(userRepository);
+var dlqReplayLimiter = rateLimit4({
+  windowMs: 60 * 1e3,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.setHeader("Retry-After", "60");
+    res.status(429).json({ message: "Too many DLQ replay requests; please slow down." });
+  }
+});
+router8.get("/dead", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, async (req, res, next) => {
+  try {
+    const r = req;
+    const rawLimit = typeof req.query.limit === "string" ? parseInt(req.query.limit, 10) : 50;
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, rawLimit), 200) : 50;
+    const jobs = await jobQueue.listDeadJobs(limit, r.tenant.orgId);
+    const stats2 = await jobQueue.getStats();
+    res.json({ jobs, stats: stats2 });
+  } catch (err) {
+    next(err);
+  }
+});
+router8.post("/:id/replay", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, dlqReplayLimiter, async (req, res, next) => {
+  try {
+    const r = req;
+    const id = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(id) || id < 1) {
+      res.status(400).json({ message: "Invalid job id" });
+      return;
+    }
+    const replayed = await jobQueue.replayDeadJob(id, r.tenant.orgId);
+    if (!replayed) {
+      res.status(404).json({ message: "Dead job not found in this workspace" });
+      return;
+    }
+    audit("jobs.dlq_replayed", r.account.id, { orgId: r.tenant.orgId, jobId: id });
+    res.json({ replayed: true, id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// server/api/routes/webhookRoutes.ts
+import { Router as Router9 } from "express";
 
 // server/api/dtos/WebhookDTO.ts
 import { z as z7 } from "zod";
@@ -7960,35 +9628,37 @@ var WebhookController = class {
 };
 
 // server/api/routes/webhookRoutes.ts
-var router8 = Router8();
+var router9 = Router9();
 var webhookController = new WebhookController(
   webhookRepository,
   webhookDispatcher,
   jobQueue
 );
-var requireActiveUser8 = createRequireActiveUser(userRepository);
-router8.get("/", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.list);
-router8.post("/", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.create);
-router8.get("/:id", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.getById);
-router8.delete("/:id", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.delete);
-router8.post("/:id/test", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.testPing);
-router8.get("/:id/deliveries", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.listDeliveries);
-router8.post("/deliveries/:deliveryId/replay", authenticate, requireActiveUser8, resolveTenant, authorizeAdmin, webhookController.replayDelivery);
+var requireActiveUser9 = createRequireActiveUser(userRepository);
+router9.get("/", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.list);
+router9.post("/", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.create);
+router9.get("/:id", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.getById);
+router9.delete("/:id", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.delete);
+router9.post("/:id/test", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.testPing);
+router9.get("/:id/deliveries", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.listDeliveries);
+router9.post("/deliveries/:deliveryId/replay", authenticate, requireActiveUser9, resolveTenant, authorizeAdmin, webhookController.replayDelivery);
 
 // server/api/routes/meRoutes.ts
-import { Router as Router9 } from "express";
-var router9 = Router9();
+import { Router as Router10 } from "express";
+var router10 = Router10();
 var meController2 = new MeController(sharedProfileService);
-var requireActiveUser9 = createRequireActiveUser(userRepository);
-router9.get("/export", authenticate, requireActiveUser9, resolveTenant, meController2.exportData);
-router9.delete("/purge", authenticate, requireActiveUser9, resolveTenant, meController2.purgeAccount);
-router9.get("/csrf", meController2.getCsrf);
+var requireActiveUser10 = createRequireActiveUser(userRepository);
+router10.get("/export", authenticate, requireActiveUser10, resolveTenant, meController2.exportData);
+router10.delete("/purge", authenticate, requireActiveUser10, resolveTenant, meController2.purgeAccount);
+router10.get("/csrf", meController2.getCsrf);
 
 // server/api/middleware/idempotency.ts
 init_config();
-import crypto17 from "crypto";
+import crypto20 from "crypto";
 import jwt3 from "jsonwebtoken";
-var inFlightKeys = /* @__PURE__ */ new Set();
+var localInFlightKeys = /* @__PURE__ */ new Set();
+var IN_PROGRESS_LEASE_MS = 2 * 60 * 1e3;
+var COMPLETED_TTL_MS = 24 * 60 * 60 * 1e3;
 function resolveVerifiedCallerScope(req) {
   const existingUserId = req.account?.id || req.user?.userId || null;
   const existingOrgId = req.tenant?.orgId || req.user?.orgId || null;
@@ -8028,7 +9698,41 @@ function shouldCacheStatus(statusCode) {
   if (statusCode === 401 || statusCode === 403 || statusCode === 429) return false;
   return statusCode >= 200 && statusCode < 500;
 }
+function handleExistingRecord(existing, callerScope, requestHash, idempotencyKey, res) {
+  if (existing.userId && existing.userId !== callerScope.userId || existing.orgId && existing.orgId !== callerScope.orgId) {
+    res.status(403).json({
+      message: "Idempotency-Key belongs to another tenant or actor.",
+      code: "IDEMPOTENCY_FORBIDDEN"
+    });
+    return true;
+  }
+  if (existing.requestHash !== requestHash) {
+    res.status(422).json({
+      message: "Idempotency-Key already used with different request payload.",
+      code: "IDEMPOTENCY_CONFLICT"
+    });
+    return true;
+  }
+  if (existing.status === "in_progress") {
+    res.status(409).json({
+      message: "A request with this Idempotency-Key is already in progress.",
+      code: "IDEMPOTENCY_IN_PROGRESS"
+    });
+    return true;
+  }
+  res.setHeader("Idempotency-Replayed", "true");
+  res.setHeader("Idempotency-Key", idempotencyKey);
+  res.status(existing.responseStatus);
+  try {
+    const parsed = JSON.parse(existing.responseBody);
+    res.json(parsed);
+  } catch {
+    res.send(existing.responseBody);
+  }
+  return true;
+}
 function createIdempotencyMiddleware(store) {
+  let requestCounter = 0;
   return function idempotencyMiddleware(req, res, next) {
     if (req.method !== "POST") {
       next();
@@ -8047,63 +9751,71 @@ function createIdempotencyMiddleware(store) {
     const callerScope = resolveVerifiedCallerScope(req);
     const scopedKey = `${callerScope.scopePrefix}:${idempotencyKey}`;
     const bodyString = req.body ? JSON.stringify(req.body) : "";
-    const requestHash = crypto17.createHash("sha256").update(`${req.method}:${req.originalUrl || req.url}:${bodyString}`).digest("hex");
-    const now8 = /* @__PURE__ */ new Date();
+    const requestHash = crypto20.createHash("sha256").update(`${req.method}:${req.originalUrl || req.url}:${bodyString}`).digest("hex");
+    const now9 = /* @__PURE__ */ new Date();
+    const nowIso = now9.toISOString();
     (async () => {
+      let reservedInDb = false;
       try {
-        const existing = await store.get(scopedKey);
-        if (existing) {
-          const expiresAt = new Date(existing.expiresAt);
-          if (expiresAt > now8) {
-            if (existing.userId && existing.userId !== callerScope.userId || existing.orgId && existing.orgId !== callerScope.orgId) {
-              res.status(403).json({
-                message: "Idempotency-Key belongs to another tenant or actor.",
-                code: "IDEMPOTENCY_FORBIDDEN"
-              });
+        requestCounter += 1;
+        if (requestCounter % 100 === 0 && store.pruneExpired) {
+          void store.pruneExpired(nowIso).catch(() => {
+          });
+        }
+        if (typeof store.tryReserve === "function") {
+          const reserveRes = await store.tryReserve({
+            key: scopedKey,
+            orgId: callerScope.orgId,
+            userId: callerScope.userId,
+            requestPath: req.originalUrl || req.url,
+            requestHash,
+            createdAt: nowIso,
+            expiresAt: new Date(now9.getTime() + IN_PROGRESS_LEASE_MS).toISOString()
+          });
+          if (reserveRes.outcome === "existing") {
+            const expiresAt = new Date(reserveRes.record.expiresAt);
+            if (expiresAt > now9) {
+              handleExistingRecord(reserveRes.record, callerScope, requestHash, idempotencyKey, res);
               return;
             }
-            if (existing.requestHash !== requestHash) {
-              res.status(422).json({
-                message: "Idempotency-Key already used with different request payload.",
-                code: "IDEMPOTENCY_CONFLICT"
-              });
-              return;
-            }
-            res.setHeader("Idempotency-Replayed", "true");
-            res.setHeader("Idempotency-Key", idempotencyKey);
-            res.status(existing.responseStatus);
-            try {
-              const parsed = JSON.parse(existing.responseBody);
-              res.json(parsed);
-            } catch {
-              res.send(existing.responseBody);
-            }
+          }
+          reservedInDb = true;
+        } else {
+          const existing = await store.get(scopedKey);
+          if (existing && new Date(existing.expiresAt) > now9) {
+            handleExistingRecord(existing, callerScope, requestHash, idempotencyKey, res);
             return;
           }
+          if (localInFlightKeys.has(scopedKey)) {
+            res.status(409).json({
+              message: "A request with this Idempotency-Key is already in progress.",
+              code: "IDEMPOTENCY_IN_PROGRESS"
+            });
+            return;
+          }
+          localInFlightKeys.add(scopedKey);
         }
-        if (inFlightKeys.has(scopedKey)) {
-          res.status(409).json({
-            message: "A request with this Idempotency-Key is already in progress.",
-            code: "IDEMPOTENCY_IN_PROGRESS"
-          });
-          return;
-        }
-        inFlightKeys.add(scopedKey);
         const originalSend = res.send;
         let bodySent = null;
+        let persisted = false;
         res.send = function(chunk) {
           bodySent = chunk;
           return originalSend.apply(this, arguments);
         };
-        const releaseLock = () => {
-          inFlightKeys.delete(scopedKey);
+        const cleanupAborted = () => {
+          localInFlightKeys.delete(scopedKey);
+          if (reservedInDb && !persisted && store.release) {
+            void store.release(scopedKey).catch(() => {
+            });
+          }
         };
-        res.on("close", releaseLock);
+        res.on("close", cleanupAborted);
         res.on("finish", () => {
-          releaseLock();
+          localInFlightKeys.delete(scopedKey);
           if (shouldCacheStatus(res.statusCode) && bodySent != null) {
+            persisted = true;
             const bodyToStore = typeof bodySent === "string" ? bodySent : JSON.stringify(bodySent);
-            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1e3);
+            const expiresAt = new Date(Date.now() + COMPLETED_TTL_MS);
             const scopedReq = req;
             const orgId = scopedReq.tenant?.orgId || callerScope.orgId || null;
             const userId = scopedReq.user?.userId || scopedReq.account?.id || callerScope.userId || null;
@@ -8115,14 +9827,22 @@ function createIdempotencyMiddleware(store) {
               requestHash,
               responseStatus: res.statusCode,
               responseBody: bodyToStore,
-              createdAt: now8.toISOString(),
+              status: "completed",
+              createdAt: nowIso,
               expiresAt: expiresAt.toISOString()
+            });
+          } else if (reservedInDb && store.release) {
+            void store.release(scopedKey).catch(() => {
             });
           }
         });
         next();
       } catch (err) {
-        inFlightKeys.delete(scopedKey);
+        localInFlightKeys.delete(scopedKey);
+        if (reservedInDb && store.release) {
+          void store.release(scopedKey).catch(() => {
+          });
+        }
         next(err);
       }
     })();
@@ -8132,7 +9852,7 @@ var idempotency = createIdempotencyMiddleware(idempotencyStore);
 
 // server/api/middleware/csrf.ts
 init_config();
-import crypto18 from "crypto";
+import crypto21 from "crypto";
 var CSRF_COOKIE_NAME = "csrf_token";
 var XSRF_COOKIE_NAME = "XSRF-TOKEN";
 var CSRF_COOKIE_OPTIONS = {
@@ -8152,12 +9872,12 @@ function constantTimeMatch(a, b) {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
-  return crypto18.timingSafeEqual(bufA, bufB);
+  return crypto21.timingSafeEqual(bufA, bufB);
 }
 function csrfProtection(req, res, next) {
   let token = req.cookies?.[CSRF_COOKIE_NAME] || req.cookies?.[XSRF_COOKIE_NAME];
   if (!token || typeof token !== "string") {
-    token = crypto18.randomBytes(32).toString("hex");
+    token = crypto21.randomBytes(32).toString("hex");
     res.cookie(CSRF_COOKIE_NAME, token, CSRF_COOKIE_OPTIONS);
     res.cookie(XSRF_COOKIE_NAME, token, CSRF_COOKIE_OPTIONS);
   }
@@ -8587,11 +10307,11 @@ function buildLlmsTxt(baseUrl) {
 init_config();
 var dynamicSitemapProvider = null;
 function createSeoDiscoveryRouter(baseUrl = APP_URL) {
-  const router10 = express.Router();
-  router10.get("/robots.txt", (_req, res) => {
+  const router11 = express.Router();
+  router11.get("/robots.txt", (_req, res) => {
     res.status(200).type("text/plain; charset=utf-8").setHeader("Cache-Control", "public, max-age=3600").send(buildRobotsTxt(baseUrl));
   });
-  router10.get("/sitemap.xml", async (_req, res, next) => {
+  router11.get("/sitemap.xml", async (_req, res, next) => {
     try {
       const extra = dynamicSitemapProvider ? await dynamicSitemapProvider() : [];
       res.status(200).type("application/xml; charset=utf-8").setHeader("Cache-Control", "public, max-age=3600").send(buildSitemapXml(baseUrl, extra));
@@ -8599,10 +10319,10 @@ function createSeoDiscoveryRouter(baseUrl = APP_URL) {
       next(err);
     }
   });
-  router10.get("/llms.txt", (_req, res) => {
+  router11.get("/llms.txt", (_req, res) => {
     res.status(200).type("text/plain; charset=utf-8").setHeader("Cache-Control", "public, max-age=3600").send(buildLlmsTxt(baseUrl));
   });
-  return router10;
+  return router11;
 }
 function createSeoSpaFallbackHandler(indexHtmlPath, baseUrl = APP_URL) {
   let cachedTemplate = null;
@@ -8643,13 +10363,18 @@ app.use((req, _res, next) => {
   next();
 });
 var redisClient3 = getRedisClient();
-var apiLimiter = rateLimit4({
+var apiLimiter = rateLimit5({
   windowMs: 15 * 60 * 1e3,
   max: 100,
   message: "Too many requests from this IP, please try again after 15 minutes",
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
   validate: { xForwardedForHeader: false },
+  handler: (_req, res) => {
+    res.setHeader("Retry-After", String(15 * 60));
+    res.status(429).json({ message: "Too many requests from this IP, please try again after 15 minutes" });
+  },
   store: redisClient3 ? new RedisStore4({
     sendCommand: (...args) => redisClient3.call(args[0] || "", ...args.slice(1)),
     prefix: "rl:api:"
@@ -8662,7 +10387,7 @@ app.use("/api", (_req, res, next) => {
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   next();
 });
-app.use(express2.json());
+app.use(express2.json({ limit: JSON_BODY_LIMIT }));
 app.use(cookieParser());
 app.use(csrfProtection);
 app.use(requestId);
@@ -8696,12 +10421,14 @@ v1Router.use(idempotency);
 v1Router.use("/auth", router2);
 v1Router.use("/users", router);
 v1Router.use("/profile", router3);
-v1Router.use("/me", router9);
+v1Router.use("/me", router10);
 v1Router.use("/billing", router4);
 v1Router.use("/workspaces", workspaceRoutes_default);
 v1Router.use("/api-keys", router6);
 v1Router.use("/admin/audit-logs", router7);
-v1Router.use("/webhooks", router8);
+v1Router.use("/admin/jobs", router8);
+v1Router.use("/webhooks", router9);
+var draining = false;
 var liveHealthHandler = (_req, res) => {
   res.status(200).json({
     status: "alive",
@@ -8710,6 +10437,13 @@ var liveHealthHandler = (_req, res) => {
   });
 };
 var readyHealthHandler = async (_req, res) => {
+  if (draining) {
+    res.status(503).json({
+      status: "draining",
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    return;
+  }
   try {
     const start = Date.now();
     if (DATABASE_URL) {
@@ -8723,12 +10457,20 @@ var readyHealthHandler = async (_req, res) => {
     }
     const dbLatencyMs = Date.now() - start;
     const memory = process.memoryUsage();
+    let queueStats;
+    try {
+      queueStats = await jobQueue.getStats();
+    } catch {
+      queueStats = void 0;
+    }
     res.status(200).json({
       status: "ready",
       uptime: process.uptime(),
       checks: {
         database: "healthy",
         dbLatencyMs,
+        ...DATABASE_URL ? { pgPool: getPgPoolStats() } : {},
+        ...queueStats ? { queue: queueStats } : {},
         memory: {
           heapUsedMb: Math.round(memory.heapUsed / 1024 / 1024),
           rssMb: Math.round(memory.rss / 1024 / 1024)
@@ -8752,9 +10494,28 @@ v1Router.get("/health/live", liveHealthHandler);
 v1Router.get("/health/ready", readyHealthHandler);
 v1Router.get("/health", okHealthHandler);
 var requireActiveUserOps = createRequireActiveUser(userRepository);
-v1Router.get("/metrics", authenticate, requireActiveUserOps, authorizeAdmin, async (_req, res) => {
+v1Router.get("/metrics", authenticate, requireActiveUserOps, authorizeAdmin, async (req, res) => {
   const metrics = await getMetricsSnapshot();
-  res.json({ metrics, at: (/* @__PURE__ */ new Date()).toISOString() });
+  const queueStats = await Promise.resolve(jobQueue.getStats()).catch(() => void 0);
+  const pgPool = getPgPoolStats();
+  const cacheStats = cache.getStats();
+  const circuitBreakers = getCircuitBreakerSnapshots();
+  const wantsProm = req.query.format === "prometheus" || typeof req.headers.accept === "string" && req.headers.accept.includes("text/plain");
+  if (wantsProm) {
+    res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(formatPrometheusMetrics(metrics, { pgPool, queue: queueStats, cache: cacheStats }));
+    return;
+  }
+  res.json({
+    metrics,
+    saturation: {
+      pgPool,
+      queue: queueStats,
+      cache: cacheStats,
+      circuitBreakers
+    },
+    at: (/* @__PURE__ */ new Date()).toISOString()
+  });
 });
 app.use("/api/v1", v1Router);
 logger.warn(`[legacy-api] /api is deprecated and scheduled for sunset on ${LEGACY_API_SUNSET}. Migrate callers to /api/v1.`);
@@ -8829,15 +10590,15 @@ init_config();
 // server/infrastructure/db/migrate.ts
 import fs7 from "fs";
 import path6 from "path";
-import crypto19 from "crypto";
+import crypto22 from "crypto";
 import { fileURLToPath } from "url";
 init_config();
 var MIGRATIONS_DIR2 = MIGRATIONS_DIR || path6.join(path6.dirname(fileURLToPath(import.meta.url)), "migrations");
-function now6() {
+function now7() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
 function uid3() {
-  return crypto19.randomUUID();
+  return crypto22.randomUUID();
 }
 function migrate(target = db) {
   target.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -8853,7 +10614,7 @@ function migrate(target = db) {
     const sql = fs7.readFileSync(path6.join(MIGRATIONS_DIR2, file), "utf-8");
     const txn = target.transaction(() => {
       target.exec(sql);
-      target.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(version, now6());
+      target.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(version, now7());
     });
     txn();
     console.log(`[migrate] applied ${version}`);
@@ -8873,7 +10634,7 @@ function migrate(target = db) {
       `);
       const txn = target.transaction(() => {
         for (const u of unlinked) {
-          insertMem.run(uid3(), u.id, u.org_id, u.role || "user", u.created_at || now6());
+          insertMem.run(uid3(), u.id, u.org_id, u.role || "user", u.created_at || now7());
         }
       });
       txn();
@@ -8887,11 +10648,11 @@ function ensureDefaultOrg(target) {
   const id = uid3();
   target.prepare(
     "INSERT INTO organizations (id, name, slug, plan, status, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(id, "Default workspace", "default", "free", "active", now6());
+  ).run(id, "Default workspace", "default", "free", "active", now7());
   target.prepare(
     `INSERT INTO subscriptions (org_id, plan, status, provider, provider_ref, current_period_end, created_at, updated_at)
        VALUES (?, 'free', 'active', 'manual', NULL, NULL, ?, ?)`
-  ).run(id, now6(), now6());
+  ).run(id, now7(), now7());
   return id;
 }
 function importLegacyUsers(target) {
@@ -8916,12 +10677,12 @@ function importLegacyUsers(target) {
           String(u.email ?? "").toLowerCase(),
           u.password ?? "",
           orgId,
-          u.createdAt ?? now6(),
+          u.createdAt ?? now7(),
           u.isActive === false ? 0 : 1,
           u.role === "admin" ? "admin" : "user",
           u.failedLoginAttempts ?? 0,
           u.lockedUntil ?? null,
-          now6()
+          now7()
           // grandfathered: accounts predate verification
         );
       }
@@ -8939,14 +10700,14 @@ init_pg();
 init_config();
 import fs8 from "fs";
 import path7 from "path";
-import crypto20 from "crypto";
+import crypto23 from "crypto";
 import { fileURLToPath as fileURLToPath2 } from "url";
 var MIGRATIONS_DIR3 = MIGRATIONS_DIR || path7.join(path7.dirname(fileURLToPath2(import.meta.url)), "migrations");
-function now7() {
+function now8() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
 function uid4() {
-  return crypto20.randomUUID();
+  return crypto23.randomUUID();
 }
 function normalizeSqlForPostgres(sql) {
   return sql.replace(/\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, "SERIAL PRIMARY KEY").replace(
@@ -8991,7 +10752,7 @@ async function migratePg(poolInstance) {
         await client2.query(sql);
         await client2.query(
           "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
-          [version, now7()]
+          [version, now8()]
         );
         await client2.query("COMMIT");
         console.log(`[migrate-pg] applied ${version}`);
@@ -9016,7 +10777,7 @@ async function ensureDefaultOrgPg(client2) {
   );
   if (existing.rows[0]) return existing.rows[0].id;
   const id = uid4();
-  const timestamp = now7();
+  const timestamp = now8();
   await client2.query(
     "INSERT INTO organizations (id, name, slug, plan, status, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT(id) DO NOTHING",
     [id, "Default workspace", "default", "free", "active", timestamp]
@@ -9048,7 +10809,7 @@ async function backfillMembershipsPg(client2) {
         `INSERT INTO memberships (id, user_id, org_id, role, created_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT(user_id, org_id) DO NOTHING`,
-        [uid4(), u.id, u.org_id, u.role || "user", u.created_at || now7()]
+        [uid4(), u.id, u.org_id, u.role || "user", u.created_at || now8()]
       );
     }
   }
@@ -9060,28 +10821,28 @@ async function seedDemoWorkspaceIfNeeded() {
   const demoSlug = "acme-demo";
   const existingOrg = db.prepare("SELECT id FROM organizations WHERE slug = ?").get(demoSlug);
   if (existingOrg) return;
-  const now8 = (/* @__PURE__ */ new Date()).toISOString();
-  const orgId = crypto21.randomUUID();
+  const now9 = (/* @__PURE__ */ new Date()).toISOString();
+  const orgId = crypto24.randomUUID();
   db.prepare(
     "INSERT INTO organizations (id, name, slug, plan, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(orgId, "Acme Demo Workspace", demoSlug, "pro", now8);
+  ).run(orgId, "Acme Demo Workspace", demoSlug, "pro", now9);
   db.prepare(
     "INSERT OR IGNORE INTO subscriptions (org_id, plan, status, provider, seats, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).run(orgId, "pro", "active", "manual", 10, now8, now8);
+  ).run(orgId, "pro", "active", "manual", 10, now9, now9);
   const demoUsers = [
     { name: "Demo Admin", email: "admin@demo.local", pass: "Admin1234!", role: "admin" },
     { name: "Demo Member", email: "member@demo.local", pass: "Member1234!", role: "user" }
   ];
   for (const u of demoUsers) {
-    const userId = crypto21.randomUUID();
+    const userId = crypto24.randomUUID();
     const hash = await bcrypt2.hash(u.pass, BCRYPT_ROUNDS);
     db.prepare(
       `INSERT INTO users (id, org_id, name, email, password, role, is_active, email_verified_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    ).run(userId, orgId, u.name, u.email, hash, u.role, now8, now8);
+    ).run(userId, orgId, u.name, u.email, hash, u.role, now9, now9);
     db.prepare(
       "INSERT INTO memberships (id, user_id, org_id, role, created_at) VALUES (?, ?, ?, ?, ?)"
-    ).run(crypto21.randomUUID(), userId, orgId, u.role, now8);
+    ).run(crypto24.randomUUID(), userId, orgId, u.role, now9);
   }
 }
 async function ensureBooted() {

@@ -1456,8 +1456,8 @@ docker compose up -d`}
           </div>
           <div className="liquid-glass-pill rounded-2xl p-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Tests Automatisés</div>
-            <div className="mt-1 text-base font-bold text-slate-950">47 Suites · 283 Tests OK</div>
-            <p className="mt-1 text-xs text-slate-600">Inclut <code className="font-mono">tenancy-guard.test.ts</code> et <code className="font-mono">security-audit-regression.test.ts</code>.</p>
+            <div className="mt-1 text-base font-bold text-slate-950">50 Suites · 310 Tests OK</div>
+            <p className="mt-1 text-xs text-slate-600">Inclut <code className="font-mono">tenancy-guard.test.ts</code>, <code className="font-mono">security-audit-regression.test.ts</code> et <code className="font-mono">system-design-resilience.test.ts</code>.</p>
           </div>
           <div className="liquid-glass-pill rounded-2xl p-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Docker &amp; Santé</div>
@@ -1467,7 +1467,7 @@ docker compose up -d`}
         </div>
 
         <div className="mt-8 pt-6 border-t border-slate-200/70 text-center text-xs text-slate-500">
-          — Clean Architecture · Audit Sécurité Vérifié (47 Suites · 283 Tests OK) —
+          — Clean Architecture · Audit Sécurité &amp; Résilience Vérifiés (50 Suites · 310 Tests OK) —
         </div>
       </section>
 
@@ -1493,9 +1493,11 @@ docker compose up -d`}
           <CodeBlock
             language="bash"
             filename="Commandes Boilerplate SaaS"
-            code={`npm run doctor               # Audit complet : Node, .env, JWT_SECRET, 14 migrations, Redis, Stripe, Archify
+            code={`npm run doctor               # Audit complet : Node, .env, JWT_SECRET, 15 migrations, Redis, Stripe, Archify
 npm run seed                 # Crée Acme Demo Workspace (Pro, 10 seats) + comptes Admin & Member
 npm run db:reset             # Réinitialise SQLite local + re-seed (bloqué en production)
+npm run db:backup            # Sauvegarde vérifiée SQLite online ou pg_dump avec empreinte SHA-256
+npm run db:restore-drill     # Vérifie le checksum, restaure à blanc et mesure le RTO réel
 npm run gen:feature Product  # Génère une tranche verticale Clean Architecture complète (avec org_id)
 npm run tunnel               # Partage instantané HTTPS via cloudflared tunnel --url http://localhost:40001`}
           />
@@ -1515,8 +1517,73 @@ npm run tunnel               # Partage instantané HTTPS via cloudflared tunnel 
           </div>
         </div>
 
+      </section>
+
+      {/* ==================================================================== */}
+      {/* SECTION 14 — Résilience System Design & Fiabilité Production (P0–P2) */}
+      {/* ==================================================================== */}
+      <section id="resilience-system-design" className="scroll-mt-24 liquid-glass-panel rounded-3xl p-6 sm:p-8">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-9 h-9 rounded-xl bg-slate-950 text-white flex items-center justify-center font-bold text-sm">
+            14
+          </div>
+          <div>
+            <h2 className={`text-xl sm:text-2xl font-bold text-slate-950 ${highlightClass('Résilience System Design')}`}>
+              Résilience System Design &amp; Fiabilité Production (35 Concepts)
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500">
+              Transactions ACID, PgJobQueue SKIP LOCKED, Circuit Breakers, Cache Singleflight, Tracing W3C, Prometheus &amp; Disaster Recovery
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-transactions-queue" className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950">Transactions ACID (<code>IUnitOfWork</code>) &amp; Pool DB</h3>
+            <p className="text-slate-600 leading-relaxed">
+              <code>SqliteUnitOfWork</code> (<code>BEGIN IMMEDIATE</code> + <code>SAVEPOINT</code>) et <code>PgUnitOfWork</code> (<code>AsyncLocalStorage&lt;PoolClient&gt;</code> + retry jitter sur deadlocks <code>40P01</code>/<code>40001</code>) encapsulent les écritures multi-tables et l&apos;émission atomique vers <code>outbox_events</code> dans <code>BillingService</code> et <code>UserService</code>. Le pool PostgreSQL borne <code>PG_POOL_MAX</code>, les timeouts de connexion et <code>statement_timeout</code>.
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950"><code>PgJobQueue</code> SKIP LOCKED, Backpressure &amp; DLQ</h3>
+            <p className="text-slate-600 leading-relaxed">
+              En production PostgreSQL, <code>PgJobQueue</code> consomme les tâches via <code>FOR UPDATE SKIP LOCKED</code> avec clôture verrouillée par <code>locked_by</code>. Les deux moteurs appliquent la contre-pression globale (<code>503</code>) et par tenant (<code>429</code> + <code>Retry-After</code>), une concurrence bornée par <code>Semaphore</code>, des deadlines (<code>expires_at</code>) et l&apos;API Admin DLQ (<code>GET /api/v1/admin/jobs/dead</code>, <code>POST /api/v1/admin/jobs/:id/replay</code>).
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-breakers-cache" className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950">Circuit Breakers, Timeouts &amp; Idempotence Distribuée</h3>
+            <p className="text-slate-600 leading-relaxed">
+              Tous les appels sortants (Stripe avec <code>Idempotency-Key</code>, OAuth, SMTP/Resend, Webhooks dédupliqués par <code>(endpoint_id, event_id)</code>) passent par <code>CircuitBreaker</code> (<code>closed</code> → <code>open</code> → <code>half-open</code>) et <code>AbortSignal.timeout</code>. <code>IIdempotencyStore</code> réserve atomiquement les requêtes en vol (<code>tryReserve</code> / <code>409 Conflict</code>) sur SQLite et PostgreSQL.
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950">Cache-Aside Multi-Tenant (<code>ICache</code>) &amp; Singleflight</h3>
+            <p className="text-slate-600 leading-relaxed">
+              <code>InMemoryCache</code> (LRU) et <code>RedisCache</code> (invalidation par préfixe <code>SCAN</code>) fusionnent les lectures concurrentes sur une même clé (singleflight) pour éliminer les cache stampedes tout en isolant chaque organisation via <code>tenantCacheKey(orgId, ns, key)</code>.
+            </p>
+          </div>
+        </div>
+
+        <div id="resilience-observability-dr" className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950">W3C <code>traceparent</code>, Prometheus &amp; Graceful Draining</h3>
+            <p className="text-slate-600 leading-relaxed">
+              Propagation de contexte W3C (<code>traceId</code> 32-hex, <code>spanId</code> 16-hex, <code>parentSpanId</code>, échantillonnage <code>OTEL_TRACE_SAMPLE_RATE</code>), percentiles <code>p50/p95/p99</code> et export Prometheus (<code>GET /api/v1/metrics?format=prometheus</code>). Lors du <code>SIGTERM</code>, <code>/api/v1/health/ready</code> bascule immédiatement en <code>503 draining</code> pendant le drainage des connexions.
+            </p>
+          </div>
+          <div className="liquid-glass-card rounded-2xl p-4 space-y-1.5">
+            <h3 className="font-bold text-slate-950">Disaster Recovery (RPO/RTO) &amp; CI Postgres/Redis</h3>
+            <p className="text-slate-600 leading-relaxed">
+              <code>DISASTER_RECOVERY.md</code> + <code>npm run db:backup</code> (SHA-256) + <code>npm run db:restore-drill</code> (contrôle d&apos;intégrité et mesure du RTO). Le workflow CI exécute un job dédié <code>postgres-redis-parity</code> contre de vrais conteneurs <code>postgres:16-alpine</code> et <code>redis:7-alpine</code>.
+            </p>
+          </div>
+        </div>
+
         <div className="mt-8 pt-6 border-t border-slate-200/70 text-center text-xs text-slate-500">
-          — Clean Architecture · Documentation Unifiée Bilingue (13 Sections · 6 Diagrammes Archify 3.3) — Fait avec passion par Yahia Naim
+          — Clean Architecture · Documentation Unifiée Bilingue (14 Sections · 6 Diagrammes Archify 3.3 · 50 Suites / 310 Tests OK) — Fait avec passion par Yahia Naim
         </div>
       </section>
     </div>

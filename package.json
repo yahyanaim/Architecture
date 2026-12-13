@@ -15,6 +15,8 @@
     "doctor": "tsx scripts/doctor.ts",
     "seed": "tsx scripts/seed.ts",
     "db:reset": "tsx scripts/reset-db.ts",
+    "db:backup": "tsx scripts/backup-db.ts",
+    "db:restore-drill": "tsx scripts/restore-drill.ts",
     "gen:feature": "tsx scripts/gen-feature.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:40001",
     "test": "vitest run",

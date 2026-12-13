@@ -2,17 +2,14 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { JWT_SECRET } from '../../config/index';
-import { IIdempotencyStore } from '../../domain/interfaces/IIdempotencyStore';
+import { IIdempotencyStore, IdempotencyRecord } from '../../domain/interfaces/IIdempotencyStore';
 import { idempotencyStore } from '../../infrastructure/repositories/SharedUserRepository';
 
-// In-flight lock to prevent concurrent TOCTOU duplicate execution
-const inFlightKeys = new Set<string>();
+// Local fallback in-flight set used ONLY when a custom mock store omits `tryReserve`.
+const localInFlightKeys = new Set<string>();
+const IN_PROGRESS_LEASE_MS = 2 * 60 * 1000;
+const COMPLETED_TTL_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Resolves a verified caller identity scope (`userId` + `orgId`) from the
- * request JWT/Bearer/cookie so idempotency keys are strictly isolated per
- * tenant and user. Prevents cross-tenant and unauthenticated response replay.
- */
 interface ScopedRequest extends Request {
   user?: { userId?: string; orgId?: string };
   account?: { id?: string };
@@ -55,7 +52,6 @@ function resolveVerifiedCallerScope(req: ScopedRequest): { userId: string | null
         };
       }
     } catch {
-      // Invalid/expired token: treat as unauthenticated so replay never occurs
       return { userId: null, orgId: null, scopePrefix: 'anon' };
     }
   }
@@ -64,14 +60,62 @@ function resolveVerifiedCallerScope(req: ScopedRequest): { userId: string | null
 }
 
 function shouldCacheStatus(statusCode: number): boolean {
-  // Never cache 401/403 (auth/RBAC failures), 429 (rate-limit), or 5xx (transient server errors)
   if (statusCode === 401 || statusCode === 403 || statusCode === 429) return false;
   return statusCode >= 200 && statusCode < 500;
 }
 
+function handleExistingRecord(
+  existing: IdempotencyRecord,
+  callerScope: { userId: string | null; orgId: string | null },
+  requestHash: string,
+  idempotencyKey: string,
+  res: Response
+): boolean {
+  // Defense-in-depth tenant/user verification before replay
+  if (
+    (existing.userId && existing.userId !== callerScope.userId) ||
+    (existing.orgId && existing.orgId !== callerScope.orgId)
+  ) {
+    res.status(403).json({
+      message: 'Idempotency-Key belongs to another tenant or actor.',
+      code: 'IDEMPOTENCY_FORBIDDEN',
+    });
+    return true;
+  }
+
+  if (existing.requestHash !== requestHash) {
+    res.status(422).json({
+      message: 'Idempotency-Key already used with different request payload.',
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+    return true;
+  }
+
+  if (existing.status === 'in_progress') {
+    res.status(409).json({
+      message: 'A request with this Idempotency-Key is already in progress.',
+      code: 'IDEMPOTENCY_IN_PROGRESS',
+    });
+    return true;
+  }
+
+  res.setHeader('Idempotency-Replayed', 'true');
+  res.setHeader('Idempotency-Key', idempotencyKey);
+  res.status(existing.responseStatus);
+
+  try {
+    const parsed = JSON.parse(existing.responseBody);
+    res.json(parsed);
+  } catch {
+    res.send(existing.responseBody);
+  }
+  return true;
+}
+
 export function createIdempotencyMiddleware(store: IIdempotencyStore) {
+  let requestCounter = 0;
+
   return function idempotencyMiddleware(req: Request, res: Response, next: NextFunction): void {
-    // Only intercept POST requests
     if (req.method !== 'POST') {
       next();
       return;
@@ -99,76 +143,77 @@ export function createIdempotencyMiddleware(store: IIdempotencyStore) {
       .digest('hex');
 
     const now = new Date();
+    const nowIso = now.toISOString();
 
     (async () => {
+      let reservedInDb = false;
       try {
-        const existing = await store.get(scopedKey);
+        // Opportunistic expired-row cleanup every 100 idempotent requests (§3.6 retention)
+        requestCounter += 1;
+        if (requestCounter % 100 === 0 && store.pruneExpired) {
+          void store.pruneExpired(nowIso).catch(() => {});
+        }
 
-        if (existing) {
-          const expiresAt = new Date(existing.expiresAt);
-          if (expiresAt > now) {
-            // Defense-in-depth tenant/user verification before replay
-            if (
-              (existing.userId && existing.userId !== callerScope.userId) ||
-              (existing.orgId && existing.orgId !== callerScope.orgId)
-            ) {
-              res.status(403).json({
-                message: 'Idempotency-Key belongs to another tenant or actor.',
-                code: 'IDEMPOTENCY_FORBIDDEN',
-              });
+        if (typeof store.tryReserve === 'function') {
+          // Distributed atomic reservation across multiple instances (§3.6, §1.4)
+          const reserveRes = await store.tryReserve({
+            key: scopedKey,
+            orgId: callerScope.orgId,
+            userId: callerScope.userId,
+            requestPath: req.originalUrl || req.url,
+            requestHash,
+            createdAt: nowIso,
+            expiresAt: new Date(now.getTime() + IN_PROGRESS_LEASE_MS).toISOString(),
+          });
+
+          if (reserveRes.outcome === 'existing') {
+            const expiresAt = new Date(reserveRes.record.expiresAt);
+            if (expiresAt > now) {
+              handleExistingRecord(reserveRes.record, callerScope, requestHash, idempotencyKey, res);
               return;
             }
-
-            if (existing.requestHash !== requestHash) {
-              res.status(422).json({
-                message: 'Idempotency-Key already used with different request payload.',
-                code: 'IDEMPOTENCY_CONFLICT',
-              });
-              return;
-            }
-
-            res.setHeader('Idempotency-Replayed', 'true');
-            res.setHeader('Idempotency-Key', idempotencyKey);
-            res.status(existing.responseStatus);
-
-            try {
-              const parsed = JSON.parse(existing.responseBody);
-              res.json(parsed);
-            } catch {
-              res.send(existing.responseBody);
-            }
+          }
+          reservedInDb = true;
+        } else {
+          // Fallback path for legacy mock stores without `tryReserve`
+          const existing = await store.get(scopedKey);
+          if (existing && new Date(existing.expiresAt) > now) {
+            handleExistingRecord(existing, callerScope, requestHash, idempotencyKey, res);
             return;
           }
+          if (localInFlightKeys.has(scopedKey)) {
+            res.status(409).json({
+              message: 'A request with this Idempotency-Key is already in progress.',
+              code: 'IDEMPOTENCY_IN_PROGRESS',
+            });
+            return;
+          }
+          localInFlightKeys.add(scopedKey);
         }
-
-        if (inFlightKeys.has(scopedKey)) {
-          res.status(409).json({
-            message: 'A request with this Idempotency-Key is already in progress.',
-            code: 'IDEMPOTENCY_IN_PROGRESS',
-          });
-          return;
-        }
-
-        inFlightKeys.add(scopedKey);
 
         const originalSend = res.send;
         let bodySent: unknown = null;
+        let persisted = false;
 
         res.send = function (chunk: unknown) {
           bodySent = chunk;
           return originalSend.apply(this, arguments as unknown as [unknown]);
         };
 
-        const releaseLock = () => {
-          inFlightKeys.delete(scopedKey);
+        const cleanupAborted = () => {
+          localInFlightKeys.delete(scopedKey);
+          if (reservedInDb && !persisted && store.release) {
+            void store.release(scopedKey).catch(() => {});
+          }
         };
 
-        res.on('close', releaseLock);
+        res.on('close', cleanupAborted);
         res.on('finish', () => {
-          releaseLock();
+          localInFlightKeys.delete(scopedKey);
           if (shouldCacheStatus(res.statusCode) && bodySent != null) {
+            persisted = true;
             const bodyToStore = typeof bodySent === 'string' ? bodySent : JSON.stringify(bodySent);
-            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            const expiresAt = new Date(Date.now() + COMPLETED_TTL_MS);
             const scopedReq = req as ScopedRequest;
             const orgId = scopedReq.tenant?.orgId || callerScope.orgId || null;
             const userId = scopedReq.user?.userId || scopedReq.account?.id || callerScope.userId || null;
@@ -181,15 +226,21 @@ export function createIdempotencyMiddleware(store: IIdempotencyStore) {
               requestHash,
               responseStatus: res.statusCode,
               responseBody: bodyToStore,
-              createdAt: now.toISOString(),
+              status: 'completed',
+              createdAt: nowIso,
               expiresAt: expiresAt.toISOString(),
             });
+          } else if (reservedInDb && store.release) {
+            void store.release(scopedKey).catch(() => {});
           }
         });
 
         next();
       } catch (err) {
-        inFlightKeys.delete(scopedKey);
+        localInFlightKeys.delete(scopedKey);
+        if (reservedInDb && store.release) {
+          void store.release(scopedKey).catch(() => {});
+        }
         next(err);
       }
     })();

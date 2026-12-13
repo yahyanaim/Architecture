@@ -5,7 +5,7 @@ import { CreateUserSchema, UserResponseDTO } from '../dtos/UserDTO';
 import { ValidationException } from '../../domain/exceptions/ValidationException';
 import { ActiveUserRequest } from '../middleware/requireActiveUser';
 import { audit } from '../../infrastructure/audit';
-import { JobQueue } from '../../infrastructure/queue';
+import { IJobQueue } from '../../domain/interfaces/IJobQueue';
 import { APP_URL } from '../../config/index';
 import { parsePaginationParams, paginateWithCursor, decodeCursor } from '../../lib/pagination';
 
@@ -15,7 +15,7 @@ const UuidParamSchema = z.object({
 
 export class UserController {
   // `jobQueue` delivers invite emails off the request path (see createUser).
-  constructor(private readonly userService: UserService, private readonly jobQueue: JobQueue) { }
+  constructor(private readonly userService: UserService, private readonly jobQueue: IJobQueue) { }
 
   // INVITE FLOW (tenant-scoped): validates input -> provisions an
   // login-disabled account in the CALLER's org (`req.tenant`, never client

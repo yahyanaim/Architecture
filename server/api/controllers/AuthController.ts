@@ -9,7 +9,7 @@ import {
 } from '../dtos/AuthDTO';
 import { ValidationException } from '../../domain/exceptions/ValidationException';
 import { audit } from '../../infrastructure/audit';
-import { JobQueue } from '../../infrastructure/queue';
+import { IJobQueue } from '../../domain/interfaces/IJobQueue';
 import { APP_URL, IS_PROD, ACCESS_COOKIE_MAX_AGE_MS, REFRESH_COOKIE_MAX_AGE_MS } from '../../config/index';
 
 // Cookie lifecycle: short-lived `access` JWT + long-lived opaque `refresh`.
@@ -47,7 +47,7 @@ export class AuthController {
   // responses never wait on mail delivery (enqueue + return).
   constructor(
     private readonly authService: AuthService,
-    private readonly jobQueue: JobQueue,
+    private readonly jobQueue: IJobQueue,
     private readonly oauthService?: OAuthService
   ) { }
 

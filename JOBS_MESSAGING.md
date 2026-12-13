@@ -47,6 +47,15 @@ queue guarantees at-least-once delivery attempt **with proof** (the `done`
 row + `.eml` file), so "I never got the email" becomes a checkable claim
 instead of a mystery.
 
+## 7. Production Hardening (PostgreSQL `SKIP LOCKED`, Backpressure & DLQ Replay)
+
+- **Dual-Engine Parity:** `systemModule.ts` selects SQLite `JobQueue` locally (`server/infrastructure/queue.ts`) and `PgJobQueue` (`server/infrastructure/pgQueue.ts`) whenever `DATABASE_URL` is configured. `PgJobQueue` claims work atomically across multiple worker instances using `FOR UPDATE SKIP LOCKED` and fences completion with `WHERE id = $1 AND locked_by = $2`.
+- **Admission Backpressure & Concurrency Limits:** Both engines enforce global queue caps (`QUEUE_MAX_DEPTH` → `503 Service Unavailable`) and per-tenant fairness caps (`QUEUE_MAX_ORG_DEPTH` → `429 Too Many Requests` with `Retry-After`), plus bounded in-flight execution via `Semaphore(QUEUE_WORKER_CONCURRENCY)`.
+- **Smart Retries, Deadlines & PII Hygiene:** Transient failures apply randomized jittered exponential backoff (respecting upstream `Retry-After` headers when present); permanent `4xx` webhook errors skip retries directly to `dead`; jobs past `expires_at` stop retrying; `last_error` is PII-redacted before persistence.
+- **Transactional Outbox Hardening:** `BillingService` and `UserService` emit `outbox_events` atomically inside `IUnitOfWork`. `OutboxRelay` reclaims stale `processing` rows (`locked_by`/`locked_at`), applies jittered `next_attempt_at` backoff, and propagates W3C `traceId`.
+- **Admin DLQ Inspection & Replay:** Tenant admins inspect dead jobs via `GET /api/v1/admin/jobs/dead` and replay individual entries via `POST /api/v1/admin/jobs/:id/replay` (strictly scoped by `req.tenant.orgId` and rate-limited).
+- **Async Non-Blocking Mailer:** `LogMailer` uses `fs.promises` (zero sync event-loop blocking), and outbound Resend/SMTP calls run behind `CircuitBreaker` + `AbortSignal.timeout(OUTBOUND_HTTP_TIMEOUT_MS)`.
+
 **One-liner:** the queue turns unreliable, slow side effects into fast,
-durable, retryable, inspectable units of work — which is what lets the HTTP
+durable, backpressure-protected, retryable, inspectable units of work — which is what lets the HTTP
 layer stay fast and the SaaS stay trustworthy.

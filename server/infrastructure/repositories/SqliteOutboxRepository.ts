@@ -1,6 +1,7 @@
 import { db } from '../database';
 import { IOutboxRepository } from '../../domain/interfaces/IOutboxRepository';
 import { OutboxEvent, OutboxStatus } from '../../domain/entities/OutboxEvent';
+import { redactPII } from '../observability';
 
 interface Row {
   id: string;
@@ -31,6 +32,15 @@ function toEntity(r: Row): OutboxEvent {
 }
 
 export class SqliteOutboxRepository implements IOutboxRepository {
+  private hasExtendedColumns(): boolean {
+    try {
+      const cols = db.prepare('PRAGMA table_info(outbox_events)').all() as Array<{ name: string }>;
+      return cols.some((c) => c.name === 'locked_at') && cols.some((c) => c.name === 'next_attempt_at');
+    } catch {
+      return false;
+    }
+  }
+
   async save(event: OutboxEvent): Promise<void> {
     db.prepare(
       `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, retry_count, last_error, created_at, published_at)
@@ -52,33 +62,84 @@ export class SqliteOutboxRepository implements IOutboxRepository {
   }
 
   async fetchPending(limit = 20): Promise<OutboxEvent[]> {
-    const rows = db
-      .prepare("SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?")
-      .all(limit) as Row[];
+    const nowIso = new Date().toISOString();
+    const rows = (this.hasExtendedColumns()
+      ? db
+          .prepare(
+            "SELECT * FROM outbox_events WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at ASC LIMIT ?"
+          )
+          .all(nowIso, limit)
+      : db
+          .prepare("SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT ?")
+          .all(limit)) as Row[];
     return rows.map(toEntity);
   }
 
-  async markProcessing(id: string): Promise<boolean> {
-    const res = db
-      .prepare("UPDATE outbox_events SET status = 'processing' WHERE id = ? AND status = 'pending'")
-      .run(id);
+  async markProcessing(id: string, workerId = 'relay'): Promise<boolean> {
+    const res = this.hasExtendedColumns()
+      ? db
+          .prepare(
+            "UPDATE outbox_events SET status = 'processing', locked_by = ?, locked_at = ? WHERE id = ? AND status = 'pending'"
+          )
+          .run(workerId, new Date().toISOString(), id)
+      : db
+          .prepare("UPDATE outbox_events SET status = 'processing' WHERE id = ? AND status = 'pending'")
+          .run(id);
     return res.changes > 0;
   }
 
   async markPublished(id: string): Promise<void> {
-    db.prepare(
-      "UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?"
-    ).run(new Date().toISOString(), id);
+    if (this.hasExtendedColumns()) {
+      db.prepare(
+        "UPDATE outbox_events SET status = 'published', published_at = ?, locked_by = NULL, locked_at = NULL WHERE id = ?"
+      ).run(new Date().toISOString(), id);
+    } else {
+      db.prepare(
+        "UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?"
+      ).run(new Date().toISOString(), id);
+    }
   }
 
-  async markFailed(id: string, error: string, maxRetries = 5): Promise<void> {
-    const row = db
-      .prepare('SELECT retry_count FROM outbox_events WHERE id = ?')
-      .get(id) as { retry_count: number } | undefined;
-    const count = (row?.retry_count ?? 0) + 1;
-    const newStatus = count >= maxRetries ? 'failed' : 'pending';
-    db.prepare(
-      'UPDATE outbox_events SET status = ?, retry_count = ?, last_error = ? WHERE id = ?'
-    ).run(newStatus, count, error, id);
+  async markFailed(id: string, error: string, maxRetries = 5, nextAttemptAt?: Date): Promise<void> {
+    const safeError = String(redactPII(error)).slice(0, 1000);
+    // Single atomic SQL update — avoids read-check-write race condition (§3.2, §6.4)
+    if (this.hasExtendedColumns()) {
+      const nextIso = (nextAttemptAt ?? new Date(Date.now() + 5000)).toISOString();
+      db.prepare(
+        `UPDATE outbox_events
+         SET retry_count = retry_count + 1,
+             status = CASE WHEN retry_count + 1 >= ? THEN 'failed' ELSE 'pending' END,
+             last_error = ?,
+             next_attempt_at = ?,
+             locked_by = NULL,
+             locked_at = NULL
+         WHERE id = ?`
+      ).run(maxRetries, safeError, nextIso, id);
+    } else {
+      db.prepare(
+        `UPDATE outbox_events
+         SET retry_count = retry_count + 1,
+             status = CASE WHEN retry_count + 1 >= ? THEN 'failed' ELSE 'pending' END,
+             last_error = ?
+         WHERE id = ?`
+      ).run(maxRetries, safeError, id);
+    }
+  }
+
+  async reclaimStaleProcessing(staleBeforeIso: string): Promise<number> {
+    if (!this.hasExtendedColumns()) return 0;
+    const res = db
+      .prepare(
+        "UPDATE outbox_events SET status = 'pending', locked_by = NULL, locked_at = NULL WHERE status = 'processing' AND locked_at IS NOT NULL AND locked_at < ?"
+      )
+      .run(staleBeforeIso);
+    return res.changes;
+  }
+
+  async prunePublished(olderThanIso: string): Promise<number> {
+    const res = db
+      .prepare("DELETE FROM outbox_events WHERE status = 'published' AND published_at IS NOT NULL AND published_at < ?")
+      .run(olderThanIso);
+    return res.changes;
   }
 }

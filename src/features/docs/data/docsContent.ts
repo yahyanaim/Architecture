@@ -153,10 +153,21 @@ export const DOC_SECTIONS: DocSection[] = [
     id: 'boilerplate-cli',
     number: 13,
     title: '13. Outils Boilerplate CLI & Liquid Glass',
-    summary: 'Scripts prêts à l’emploi (seed, doctor, db:reset, gen:feature), comptes démo et architecture Vaso Liquid Glass.',
+    summary: 'Scripts prêts à l’emploi (seed, doctor, db:reset, gen:feature, db:backup, db:restore-drill), comptes démo et architecture Vaso Liquid Glass.',
     subsections: [
-      { id: 'cli-scripts', title: 'Commandes seed, doctor, db:reset & gen:feature' },
+      { id: 'cli-scripts', title: 'Commandes seed, doctor, db:reset, gen:feature & backup' },
       { id: 'demo-accounts', title: 'Comptes démo & Architecture Liquid Glass' },
+    ],
+  },
+  {
+    id: 'resilience-system-design',
+    number: 14,
+    title: '14. Résilience System Design (35 Concepts)',
+    summary: 'ACID UnitOfWork, PgJobQueue SKIP LOCKED, Backpressure & DLQ, Circuit Breakers, Cache Singleflight, W3C Tracing, Prometheus & Disaster Recovery.',
+    subsections: [
+      { id: 'resilience-transactions-queue', title: 'UnitOfWork ACID, PgJobQueue & Backpressure/DLQ' },
+      { id: 'resilience-breakers-cache', title: 'Circuit Breakers, Cache Singleflight & Idempotence distribuée' },
+      { id: 'resilience-observability-dr', title: 'W3C Traceparent, Prometheus, Draining & Disaster Recovery' },
     ],
   },
 ];
@@ -269,7 +280,7 @@ export const DOC_SECTIONS_AR: DocSection[] = [
     id: 'audit-durcissement',
     number: 12,
     title: '12. مصفوفة التدقيق الأمني (C1–M6)',
-    summary: 'جميع الإصلاحات الأمنية الـ 20 المختبرة آلياً بـ 47 ملف اختبار و283 اختباراً ناجحاً.',
+    summary: 'جميع الإصلاحات الأمنية الـ 20 المختبرة آلياً بـ 50 ملف اختبار و310 اختبارات ناجحة.',
     subsections: [
       { id: 'audit-correctifs', title: 'مصفوفة الإصلاحات الكاملة' },
     ],
@@ -278,10 +289,21 @@ export const DOC_SECTIONS_AR: DocSection[] = [
     id: 'boilerplate-cli',
     number: 13,
     title: '13. أدوات القالب الجاهز (Boilerplate CLI)',
-    summary: 'أوامر seed وdoctor وdb:reset وgen:feature وحسابات التجربة الفورية وتصميم Liquid Glass.',
+    summary: 'أوامر seed وdoctor وdb:reset وgen:feature وdb:backup وdb:restore-drill وحسابات التجربة وتصميم Liquid Glass.',
     subsections: [
       { id: 'cli-scripts', title: 'أوامر المطورين الجاهزة' },
       { id: 'demo-accounts', title: 'حسابات التجربة ونظام الزجاج السائل' },
+    ],
+  },
+  {
+    id: 'resilience-system-design',
+    number: 14,
+    title: '14. صمود تصميم الأنظمة (35 مفهوماً إنتاجياً)',
+    summary: 'معاملات ACID UnitOfWork، طابور PostgreSQL SKIP LOCKED، الضغط العكسي والـ DLQ، قواطع الدوائر، الكاش Singleflight، تتبع W3C وPrometheus والتعافي من الكوارث.',
+    subsections: [
+      { id: 'resilience-transactions-queue', title: 'معاملات ACID وطابور PostgreSQL والـ DLQ' },
+      { id: 'resilience-breakers-cache', title: 'قواطع الدوائر والكاش المعزول والتماثل الموزع' },
+      { id: 'resilience-observability-dr', title: 'تتبع W3C وPrometheus والإغلاق اللطيف والنسخ الاحتياطي' },
     ],
   },
 ];

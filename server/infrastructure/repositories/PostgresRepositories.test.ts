@@ -355,7 +355,7 @@ describe('Postgres Repositories', () => {
       expect(pending[0]!.payload).toEqual({ email: 'test@example.com' });
       expect(mockDb.query).toHaveBeenCalledWith(
         expect.stringContaining("SELECT * FROM outbox_events WHERE status = 'pending'"),
-        [10]
+        [expect.any(String), 10]
       );
     });
   });

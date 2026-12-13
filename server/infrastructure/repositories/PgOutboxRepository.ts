@@ -1,6 +1,7 @@
 import { PostgresExecutor, pgExecutor } from '../pg';
 import { IOutboxRepository } from '../../domain/interfaces/IOutboxRepository';
 import { OutboxEvent, OutboxStatus } from '../../domain/entities/OutboxEvent';
+import { redactPII } from '../observability';
 
 interface Row {
   id: string;
@@ -63,38 +64,58 @@ export class PgOutboxRepository implements IOutboxRepository {
 
   async fetchPending(limit = 20): Promise<OutboxEvent[]> {
     const res = await this.db.query<Row>(
-      "SELECT * FROM outbox_events WHERE status = 'pending' ORDER BY created_at ASC LIMIT $1",
-      [limit]
+      "SELECT * FROM outbox_events WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= $1) ORDER BY created_at ASC LIMIT $2",
+      [new Date().toISOString(), limit]
     );
     return res.rows.map(toEntity);
   }
 
-  async markProcessing(id: string): Promise<boolean> {
+  async markProcessing(id: string, workerId = 'relay'): Promise<boolean> {
     const res = await this.db.query(
-      "UPDATE outbox_events SET status = 'processing' WHERE id = $1 AND status = 'pending'",
-      [id]
+      "UPDATE outbox_events SET status = 'processing', locked_by = $1, locked_at = $2 WHERE id = $3 AND status = 'pending'",
+      [workerId, new Date().toISOString(), id]
     );
     return (res.rowCount ?? 0) > 0;
   }
 
   async markPublished(id: string): Promise<void> {
     await this.db.query(
-      "UPDATE outbox_events SET status = 'published', published_at = $1 WHERE id = $2",
+      "UPDATE outbox_events SET status = 'published', published_at = $1, locked_by = NULL, locked_at = NULL WHERE id = $2",
       [new Date().toISOString(), id]
     );
   }
 
-  async markFailed(id: string, error: string, maxRetries = 5): Promise<void> {
-    const res = await this.db.query<{ retry_count: number }>(
-      'SELECT retry_count FROM outbox_events WHERE id = $1',
-      [id]
-    );
-    const count = (res.rows[0]?.retry_count ?? 0) + 1;
-    const newStatus = count >= maxRetries ? 'failed' : 'pending';
+  async markFailed(id: string, error: string, maxRetries = 5, nextAttemptAt?: Date): Promise<void> {
+    const safeError = String(redactPII(error)).slice(0, 1000);
+    const nextIso = (nextAttemptAt ?? new Date(Date.now() + 5000)).toISOString();
+    // Single atomic SQL statement (eliminates read-check-write race condition)
     await this.db.query(
-      'UPDATE outbox_events SET status = $1, retry_count = $2, last_error = $3 WHERE id = $4',
-      [newStatus, count, error, id]
+      `UPDATE outbox_events
+       SET retry_count = retry_count + 1,
+           status = CASE WHEN retry_count + 1 >= $1 THEN 'failed' ELSE 'pending' END,
+           last_error = $2,
+           next_attempt_at = $3,
+           locked_by = NULL,
+           locked_at = NULL
+       WHERE id = $4`,
+      [maxRetries, safeError, nextIso, id]
     );
+  }
+
+  async reclaimStaleProcessing(staleBeforeIso: string): Promise<number> {
+    const res = await this.db.query(
+      "UPDATE outbox_events SET status = 'pending', locked_by = NULL, locked_at = NULL WHERE status = 'processing' AND locked_at IS NOT NULL AND locked_at < $1",
+      [staleBeforeIso]
+    );
+    return res.rowCount ?? 0;
+  }
+
+  async prunePublished(olderThanIso: string): Promise<number> {
+    const res = await this.db.query(
+      "DELETE FROM outbox_events WHERE status = 'published' AND published_at IS NOT NULL AND published_at < $1",
+      [olderThanIso]
+    );
+    return res.rowCount ?? 0;
   }
 }
 

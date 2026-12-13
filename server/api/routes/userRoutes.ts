@@ -7,6 +7,8 @@ import {
   membershipRepository,
   subscriptionRepository,
   jobQueue,
+  unitOfWork,
+  outboxRepository,
 } from '../../infrastructure/repositories/SharedUserRepository';
 import { authenticate } from '../middleware/authenticate';
 import { createRequireActiveUser } from '../middleware/requireActiveUser';
@@ -26,7 +28,7 @@ const requirePlan = createRequirePlan(subscriptionRepository, membershipReposito
 
 // 2. Instantiate the Service (Domain Layer)
 // Injecting the repository via constructor
-const userService = new UserService(userRepository, tokenStore, membershipRepository);
+const userService = new UserService(userRepository, tokenStore, membershipRepository, unitOfWork, outboxRepository);
 
 // 2b. Session-liveness guard. `authenticate` verifies the JWT signature only;
 // `requireActiveUser` re-checks the account against the repository on every

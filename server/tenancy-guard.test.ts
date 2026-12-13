@@ -163,9 +163,29 @@ const SQL_ALLOWLIST: Allowance[] = [
     reason: 'SCOPED COMPOSITE KEY: Key is prefixed with verified u:<userId>:o:<orgId>: and callerScope.orgId is re-checked before replay.',
   },
   {
+    file: 'SqliteIdempotencyStore.ts',
+    match: "delete from idempotency_keys where key = ? and status = 'in_progress'",
+    reason: 'SCOPED IN-PROGRESS RELEASE: Key is prefixed with verified u:<userId>:o:<orgId>:; only deletes uncompleted reservation on failure.',
+  },
+  {
+    file: 'SqliteIdempotencyStore.ts',
+    match: 'delete from idempotency_keys where expires_at <= ?',
+    reason: 'TTL PRUNING: Global retention sweep deletes only expired idempotency rows across all scopes; returns no rows.',
+  },
+  {
     file: 'PgIdempotencyStore.ts',
     match: 'select * from idempotency_keys where key = $1',
     reason: 'SCOPED COMPOSITE KEY: Key is prefixed with verified u:<userId>:o:<orgId>: and callerScope.orgId is re-checked before replay.',
+  },
+  {
+    file: 'PgIdempotencyStore.ts',
+    match: "delete from idempotency_keys where key = $1 and status = 'in_progress'",
+    reason: 'SCOPED IN-PROGRESS RELEASE: Key is prefixed with verified u:<userId>:o:<orgId>:; only deletes uncompleted reservation on failure.',
+  },
+  {
+    file: 'PgIdempotencyStore.ts',
+    match: 'delete from idempotency_keys where expires_at <= $1',
+    reason: 'TTL PRUNING: Global retention sweep deletes only expired idempotency rows across all scopes; returns no rows.',
   },
 ];
 
@@ -281,6 +301,7 @@ describe('tenancy guard', () => {
       'workspaceRoutes.ts': { scoped: true, reason: 'multi-workspace management for authenticated users' },
       'apiKeyRoutes.ts': { scoped: true, reason: 'developer api key management scoped to caller workspace' },
       'auditLogRoutes.ts': { scoped: true, reason: 'admin audit log viewing scoped to caller workspace' },
+      'adminJobRoutes.ts': { scoped: true, reason: 'admin dead-letter queue inspection and replay scoped to caller workspace' },
       'webhookRoutes.ts': { scoped: true, reason: 'customer webhook endpoint management and deliveries scoped to caller workspace' },
       'meRoutes.ts': { scoped: false, reason: 'self-service GDPR data portability, account purge, and csrf token' },
       'authRoutes.ts': { scoped: false, reason: 'pre-auth public flows (register/login/refresh/verify/reset/invite); me is identity-only' },

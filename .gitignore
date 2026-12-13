@@ -16,6 +16,7 @@ data/users.json*
 data/*.db
 data/*.db-*
 data/outbox/
+data/backups/
 # Audit log: contains PII (user IDs, emails, event data). Per-environment.
 data/audit.log
 .vercel
